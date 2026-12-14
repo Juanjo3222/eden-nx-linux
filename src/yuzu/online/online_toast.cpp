@@ -22,11 +22,18 @@ NextendoToast::NextendoToast(QWidget* parent) : QFrame(parent) {
     setObjectName(QStringLiteral("NextendoToast"));
     setFrameShape(QFrame::StyledPanel);
     setAttribute(Qt::WA_StyledBackground);
-    // Palette colors, so the card follows the light or dark theme of the app.
-    setStyleSheet(QStringLiteral("#NextendoToast { background: palette(base);"
-                                 " border: 1px solid palette(mid); border-radius: 10px; }"
-                                 " #NextendoToast QLabel { color: palette(text);"
-                                 " background: transparent; }"));
+    // The same dark card and pill buttons as the Online window and the website.
+    setStyleSheet(QStringLiteral(
+        "#NextendoToast { background: #17171f; border: 1px solid #33334a; border-radius: 14px; }"
+        " #NextendoToast QLabel { color: #f3f3f7; background: transparent; border: none; }"
+        " #NextendoToast QLabel#ToastDetail { color: #a9a9b8; }"
+        " #NextendoToast QPushButton { min-height: 30px; padding: 0 14px; border-radius: 15px;"
+        " font-weight: 600; background: transparent; color: #f3f3f7;"
+        " border: 1px solid #33334a; }"
+        " #NextendoToast QPushButton:hover { background: #14141c; border-color: #74748a; }"
+        " #NextendoToast QPushButton#ToastAccept { background: #f3f3f7; color: #0b0b10;"
+        " border: none; }"
+        " #NextendoToast QPushButton#ToastAccept:hover { background: #d9d9e3; }"));
     setFixedWidth(ToastWidth);
     setCursor(Qt::PointingHandCursor);
 
@@ -41,10 +48,12 @@ NextendoToast::NextendoToast(QWidget* parent) : QFrame(parent) {
     title_label->setFont(bold);
     title_label->setWordWrap(true);
     detail_label = new QLabel(this);
+    detail_label->setObjectName(QStringLiteral("ToastDetail"));
     detail_label->setTextFormat(Qt::PlainText);
     detail_label->setWordWrap(true);
 
     accept_button = new QPushButton(tr("Accept"), this);
+    accept_button->setObjectName(QStringLiteral("ToastAccept"));
     decline_button = new QPushButton(tr("Decline"), this);
     auto* buttons = new QHBoxLayout;
     buttons->addStretch(1);
@@ -58,8 +67,8 @@ NextendoToast::NextendoToast(QWidget* parent) : QFrame(parent) {
     text->addLayout(buttons);
 
     auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(12, 10, 12, 10);
-    layout->setSpacing(10);
+    layout->setContentsMargins(14, 12, 14, 12);
+    layout->setSpacing(12);
     layout->addWidget(avatar_label, 0, Qt::AlignTop);
     layout->addLayout(text, 1);
 

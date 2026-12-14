@@ -187,28 +187,11 @@ std::string PercentEncode(std::string_view text) {
     return out;
 }
 
-// The page the browser shows after coming back to the loopback callback. Follows the system's
-// light/dark preference; no external resources.
-std::string LoopbackPage(bool ok, bool cancelled) {
-    const char* title = ok ? "Authorization received" : cancelled ? "Sign-in cancelled" : "Sign-in failed";
-    const char* text = ok ? "You can close this tab and go back to Eden."
-                          : cancelled ? "Nothing was shared. You can close this tab."
-                                      : "Go back to Eden and try again.";
-    return fmt::format(
-        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
-        "<title>Online</title><style>"
-        ":root{{color-scheme:light dark;--bg:#f6f7f9;--fg:#1d2026;--muted:#5d6470;--card:#fff;"
-        "--line:#e3e6ea;--accent:{}}}"
-        "@media (prefers-color-scheme:dark){{:root{{--bg:#111317;--fg:#e8eaee;--muted:#9aa1ad;"
-        "--card:#1a1d22;--line:#2a2e35}}}}"
-        "body{{margin:0;height:100vh;display:grid;place-items:center;background:var(--bg);"
-        "color:var(--fg);font:15px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif}}"
-        ".card{{background:var(--card);border:1px solid var(--line);border-radius:14px;"
-        "padding:32px 36px;max-width:380px;text-align:center}}"
-        ".dot{{width:44px;height:44px;border-radius:50%;margin:0 auto 14px;background:var(--accent);"
-        "opacity:.9}}h1{{font-size:20px;margin:0 0 6px}}p{{margin:0;color:var(--muted)}}"
-        "</style><div class=card><div class=dot></div><h1>{}</h1><p>{}</p></div>",
-        ok ? "#2fa66a" : cancelled ? "#8a919c" : "#d0564b", title, text);
+// After the loopback callback the browser goes back to the website, which shows the result in
+// the same style as the rest of the sign-in. Nothing secret is in that address.
+std::string FinishPageUrl(bool ok, bool cancelled) {
+    const char* result = ok ? "connected" : cancelled ? "cancelled" : "failed";
+    return fmt::format("{}/connect?done={}", BaseUrl(), result);
 }
 
 bool IsLoopback(const std::string& host) {
@@ -494,8 +477,7 @@ LoginResult SignInWithBrowser(const std::function<void(const std::string&)>& ope
         response.set_header("Cache-Control", "no-store");
         response.set_header("Referrer-Policy", "no-referrer");
         if (request.get_param_value("state") != state) {
-            response.status = 400;
-            response.set_content(LoopbackPage(false, false), "text/html; charset=utf-8");
+            response.set_redirect(FinishPageUrl(false, false), 303);
             return;
         }
         {
@@ -507,8 +489,7 @@ LoginResult SignInWithBrowser(const std::function<void(const std::string&)>& ope
             }
             const bool cancelled = callback.error == "access_denied";
             const bool received_code = callback.error.empty() && !callback.code.empty();
-            response.set_content(LoopbackPage(received_code, cancelled),
-                                 "text/html; charset=utf-8");
+            response.set_redirect(FinishPageUrl(received_code, cancelled), 303);
         }
         callback.cv.notify_all();
     });
