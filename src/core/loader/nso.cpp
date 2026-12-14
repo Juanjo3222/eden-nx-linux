@@ -146,19 +146,19 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         codeset.segments[i].size = PageAlignSize(codeset.segments[i].size);
     }
 
-    // Built-in Nextendo title patches, before mods so a test mod layers on top.
+    // Built-in Online title patches, before mods so a test mod layers on top.
     if (pm) {
         std::span<u8> section(codeset.memory.data() + module_start,
                               codeset.memory.size() - module_start);
         std::vector<u8> image(sizeof(NSOHeader) + section.size());
         std::memcpy(image.data(), &nso_header, sizeof(NSOHeader));
         std::memcpy(image.data() + sizeof(NSOHeader), section.data(), section.size());
-        image = Loader::NextendoDungeons2Patch::ApplyIfMatch(pm->GetTitleID(),
+        image = Loader::OnlineDungeons2Patch::ApplyIfMatch(pm->GetTitleID(),
                                                              nso_header.build_id, std::move(image));
-        image = Loader::NextendoPvZBfNPatch::ApplyIfMatch(pm->GetTitleID(), nso_header.build_id,
+        image = Loader::OnlinePvZBfNPatch::ApplyIfMatch(pm->GetTitleID(), nso_header.build_id,
                                                           std::move(image));
-        image = Loader::NextendoAmongUsPatch::ApplyIfMatch(pm->GetTitleID(), std::move(image));
-        image = Loader::NextendoNecroDancerPatch::ApplyIfMatch(pm->GetTitleID(),
+        image = Loader::OnlineAmongUsPatch::ApplyIfMatch(pm->GetTitleID(), std::move(image));
+        image = Loader::OnlineNecroDancerPatch::ApplyIfMatch(pm->GetTitleID(),
                                                                nso_header.build_id, std::move(image));
         if (image.size() == sizeof(NSOHeader) + section.size()) {
             std::copy(image.begin() + sizeof(NSOHeader), image.end(), section.data());
@@ -198,7 +198,7 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
         std::memcpy(pi_header.data() + sizeof(NSOHeader), patchable_section.data(),
                     patchable_section.size());
 
-        pi_header = Loader::NextendoS3Patches::ApplyIfMatch(nso_header.build_id,
+        pi_header = Loader::OnlineS3Patches::ApplyIfMatch(nso_header.build_id,
                                                             std::move(pi_header), name, pm->GetTitleID());
 
         if (pi_header.size() >= sizeof(NSOHeader) &&
@@ -206,7 +206,7 @@ std::optional<VAddr> AppLoader_NSO::LoadModule(Kernel::KProcess& process, Core::
             std::copy(pi_header.begin() + sizeof(NSOHeader), pi_header.end(),
                       patchable_section.data());
         } else {
-            LOG_ERROR(Loader, "[Nextendo] Online patch changed the image size "
+            LOG_ERROR(Loader, "[Online] Online patch changed the image size "
                               "unexpectedly; skipped");
         }
     }

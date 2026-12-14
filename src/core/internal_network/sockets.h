@@ -71,7 +71,7 @@ public:
 
     virtual Errno SetLinger(bool enable, u32 linger) = 0;
 
-    // [Nextendo] Splatoon 3's gRPC/NintendoSDK_NPLN stack sets SO_LINGER (via its vendor-private
+    // [Online] Splatoon 3's gRPC/NintendoSDK_NPLN stack sets SO_LINGER (via its vendor-private
     // optname alias) once right after every connect, matching the SetReuseAddr/GetReuseAddr
     // pattern below -- see bsd.cpp's SetSockOptImpl/GetSockOptImpl for the observed values.
     virtual std::tuple<bool, u32, Errno> GetLinger() = 0;
@@ -82,7 +82,7 @@ public:
 
     virtual Errno SetBroadcast(bool enable) = 0;
 
-    // [Nextendo] A portable networking stack (Splatoon 3's gRPC/NintendoSDK_NPLN stack does
+    // [Online] A portable networking stack (Splatoon 3's gRPC/NintendoSDK_NPLN stack does
     // this) commonly reads a SOL_SOCKET option straight back after setting it to confirm the
     // set actually took, before trusting the socket -- SetReuseAddr/SetKeepAlive/SetBroadcast
     // had no matching getters at all, so that verification always failed and the game abandoned
@@ -114,7 +114,7 @@ public:
 
     virtual Errno SetNonBlock(bool enable) = 0;
 
-    // [Nextendo] IPPROTO_TCP-level option, not SOL_SOCKET -- the generic SetSockOpt/GetSockOpt
+    // [Online] IPPROTO_TCP-level option, not SOL_SOCKET -- the generic SetSockOpt/GetSockOpt
     // helpers below hardcode SOL_SOCKET and can't reach it. A portable networking stack
     // (Splatoon 3's gRPC/NintendoSDK_NPLN stack does this) commonly disables Nagle's algorithm
     // and then reads TCP_NODELAY back to confirm it actually took before trusting the socket;
@@ -219,7 +219,7 @@ public:
 
 private:
     bool is_non_blocking = false;
-    // [Nextendo] What SetNoDelay was last actually told, independent of whether a later
+    // [Online] What SetNoDelay was last actually told, independent of whether a later
     // GetNoDelay's own getsockopt() call can be trusted -- see the definition comment on
     // GetNoDelay in network.cpp.
     std::optional<bool> no_delay_cache;

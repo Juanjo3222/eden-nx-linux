@@ -23,9 +23,9 @@ class IAsyncResult;
 class IAsyncListDownloadableSaveDataBackupInfo;
 class IAsyncTransferSaveDataBackup;
 
-// [Nextendo] Commands and types come from Animal Crossing: New Horizons 3.0.3's client (proxy
+// [Online] Commands and types come from Animal Crossing: New Horizons 3.0.3's client (proxy
 // 0x47f9090, wrappers 0x5b7a60..0x5b7ed0, requests 0x5b9828..0x5bb004): they make the island
-// backup work from the game's menu (minus button on the title screen). Games without a Nextendo
+// backup work from the game's menu (minus button on the title screen). Games without a Online
 // backup keep the previous behaviour.
 class IOlscServiceForApplication final : public ServiceFramework<IOlscServiceForApplication> {
 public:

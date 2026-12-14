@@ -13,7 +13,7 @@
 
 // Ultimate Chicken Horse (0100FCF002A58000, 1.13.13.765) online support. Everything here is scoped to that
 // one title: other games never take any of these paths.
-namespace Service::Sockets::NextendoUch {
+namespace Service::Sockets::OnlineUch {
 
 inline constexpr u64 TitleId = 0x0100FCF002A58000ULL;
 
@@ -63,4 +63,4 @@ private:
     std::vector<u8> pending;
 };
 
-} // namespace Service::Sockets::NextendoUch
+} // namespace Service::Sockets::OnlineUch

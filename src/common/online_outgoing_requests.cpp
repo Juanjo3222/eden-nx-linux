@@ -13,7 +13,7 @@
 #include "common/online_outgoing_requests.h"
 #include "common/string_util.h"
 
-namespace Common::NextendoOutgoingRequests {
+namespace Common::OnlineOutgoingRequests {
 
 namespace {
 
@@ -105,4 +105,4 @@ void PruneAccepted(const std::vector<std::string>& current_friend_codes) {
     }
 }
 
-} // namespace Common::NextendoOutgoingRequests
+} // namespace Common::OnlineOutgoingRequests

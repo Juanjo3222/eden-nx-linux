@@ -166,7 +166,7 @@ private:
     u32 verify_option = 0;
     std::vector<std::string> requested_alpn_protos; // set via SetNextAlpnProto, see DoHandshakeImpl
     // Ultimate Chicken Horse only: sees the login response of its service hosts to pick up the NXU1 ticket.
-    std::unique_ptr<Service::Sockets::NextendoUch::ResponseObserver> uch_response;
+    std::unique_ptr<Service::Sockets::OnlineUch::ResponseObserver> uch_response;
 
     // fd's owning bsd:* port isn't known here; probe each instead of assuming "bsd:u".
     std::shared_ptr<Service::Sockets::BSD> FindBsdServiceOwning(s32 fd) {
@@ -225,9 +225,9 @@ private:
     Result SetHostNameImpl(const std::string& hostname) {
         LOG_DEBUG(Service_SSL, "called. hostname={}", hostname);
         ASSERT(!did_handshake);
-        if (Service::Sockets::NextendoUch::IsTitle(system.GetApplicationProcessProgramID()) &&
-            Service::Sockets::NextendoUch::IsServiceHost(hostname)) {
-            uch_response = std::make_unique<Service::Sockets::NextendoUch::ResponseObserver>();
+        if (Service::Sockets::OnlineUch::IsTitle(system.GetApplicationProcessProgramID()) &&
+            Service::Sockets::OnlineUch::IsServiceHost(hostname)) {
+            uch_response = std::make_unique<Service::Sockets::OnlineUch::ResponseObserver>();
         } else {
             uch_response.reset();
         }
@@ -579,7 +579,7 @@ private:
         const auto data = ctx.ReadBuffer(0);
         next_alpn_proto.assign(data.begin(), data.end());
 
-        // [Nextendo] Wire format: repeated [1-byte len][name]. Passed to DoHandshakeImpl.
+        // [Online] Wire format: repeated [1-byte len][name]. Passed to DoHandshakeImpl.
         requested_alpn_protos.clear();
         size_t pos = 0;
         while (pos < next_alpn_proto.size()) {
@@ -784,7 +784,7 @@ private:
         LOG_INFO(Service_SSL, "called");
         u32 num_entries;
         Result res = cert_store.GetCertificateBufSize(out_size, &num_entries, certificate_ids);
-        LOG_INFO(Service_SSL, "[Nextendo][DIAG] GetCertificateBufSize -> size={} num_entries={} requested_ids={}",
+        LOG_INFO(Service_SSL, "[Online][DIAG] GetCertificateBufSize -> size={} num_entries={} requested_ids={}",
                  *out_size, num_entries, certificate_ids.size());
         R_RETURN(res);
     }
@@ -793,7 +793,7 @@ private:
                            InArray<CaCertificateId, BufferAttr_HipcMapAlias> certificate_ids) {
         LOG_INFO(Service_SSL, "called");
         Result res = cert_store.GetCertificates(out_num_entries, out_buffer, certificate_ids);
-        LOG_INFO(Service_SSL, "[Nextendo][DIAG] GetCertificates -> num_entries={} requested_ids={}",
+        LOG_INFO(Service_SSL, "[Online][DIAG] GetCertificates -> num_entries={} requested_ids={}",
                  *out_num_entries, certificate_ids.size());
         R_RETURN(res);
     }
@@ -807,7 +807,7 @@ public:
     explicit ISslServiceForSystem(Core::System& system_)
         : ServiceFramework{system_, "ssl:s"}, cert_store{system} {
         // clang-format off
-        // [Nextendo] Shares command IDs with ISslService (0-9); system-only extensions start
+        // [Online] Shares command IDs with ISslService (0-9); system-only extensions start
         // at 100. Titles that open their SSL context through ssl:s instead of plain ssl
         // (Splatoon 3's gRPC/NintendoSDK_NPLN stack does) need real CreateContext and
         // GetCertificates/GetCertificateBufSize (2/3) to validate the server's cert chain;
@@ -870,7 +870,7 @@ private:
         LOG_INFO(Service_SSL, "called");
         u32 num_entries;
         Result res = cert_store.GetCertificateBufSize(out_size, &num_entries, certificate_ids);
-        LOG_INFO(Service_SSL, "[Nextendo][DIAG] GetCertificateBufSize -> size={} num_entries={} requested_ids={}",
+        LOG_INFO(Service_SSL, "[Online][DIAG] GetCertificateBufSize -> size={} num_entries={} requested_ids={}",
                  *out_size, num_entries, certificate_ids.size());
         R_RETURN(res);
     }
@@ -879,7 +879,7 @@ private:
                            InArray<CaCertificateId, BufferAttr_HipcMapAlias> certificate_ids) {
         LOG_INFO(Service_SSL, "called");
         Result res = cert_store.GetCertificates(out_num_entries, out_buffer, certificate_ids);
-        LOG_INFO(Service_SSL, "[Nextendo][DIAG] GetCertificates -> num_entries={} requested_ids={}",
+        LOG_INFO(Service_SSL, "[Online][DIAG] GetCertificates -> num_entries={} requested_ids={}",
                  *out_num_entries, certificate_ids.size());
         R_RETURN(res);
     }

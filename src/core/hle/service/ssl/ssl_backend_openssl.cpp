@@ -118,7 +118,7 @@ inline void LoadCaCertStore(SSL_CTX* ctx, const char* ca_cert, std::size_t size)
 }
 #endif
 
-// [Nextendo] NPLN (Splatoon 3's gRPC/HTTP2 stack) needs h2; everyone else needs http/1.1-only
+// [Online] NPLN (Splatoon 3's gRPC/HTTP2 stack) needs h2; everyone else needs http/1.1-only
 // (NEX rides a WebSocket Upgrade that h2 breaks). Substring match: NPLN's session transport
 // connects via SNI "gs.nintendo.net", which doesn't contain "npln".
 bool IsNplnHost(std::string_view hostname) {
@@ -199,7 +199,7 @@ public:
                         if (pos2 != std::string::npos) {
                             effective_host.replace(pos2, 1, "lp1");
                         }
-                        LOG_INFO(Service_SSL, "[Nextendo] Recovered host '{}' for IP {}",
+                        LOG_INFO(Service_SSL, "[Online] Recovered host '{}' for IP {}",
                                  effective_host, ip_str);
                     }
                 }
@@ -221,9 +221,9 @@ public:
     }
 
     void SetVerifyOption(u32 option) override {
-        // [Nextendo] Always bypass certificate verification for self-hosted/redirected servers
+        // [Online] Always bypass certificate verification for self-hosted/redirected servers
         skip_cert_verification = true;
-        LOG_DEBUG(Service_SSL, "option={}, bypassing cert verification for Nextendo", option);
+        LOG_DEBUG(Service_SSL, "option={}, bypassing cert verification for Online", option);
         SSL_set_verify(ssl, SSL_VERIFY_NONE, nullptr);
     }
 
@@ -239,7 +239,7 @@ public:
                     if (pos != std::string::npos) {
                         last_host.replace(pos, 1, "lp1");
                     }
-                    LOG_INFO(Service_SSL, "[Nextendo] DoHandshake SNI injection host '{}' for IP {}",
+                    LOG_INFO(Service_SSL, "[Online] DoHandshake SNI injection host '{}' for IP {}",
                              last_host, ip_str);
                     SSL_set1_host(ssl, last_host.c_str());
                     SSL_set_tlsext_host_name(ssl, last_host.c_str());
@@ -254,14 +254,14 @@ public:
             npln_wire = BuildAlpnWire(requested_alpn_protos);
         }
         if (!npln_wire.empty()) {
-            LOG_INFO(Service_SSL, "[Nextendo] NPLN host '{}': honoring game-requested ALPN ({} byte(s))",
+            LOG_INFO(Service_SSL, "[Online] NPLN host '{}': honoring game-requested ALPN ({} byte(s))",
                      servername, npln_wire.size());
             SSL_set_alpn_protos(ssl, npln_wire.data(), static_cast<unsigned int>(npln_wire.size()));
         } else {
             SSL_set_alpn_protos(ssl, kHttp11Only, static_cast<unsigned int>(sizeof(kHttp11Only) - 1));
         }
 
-        // Bypassing verification for Nextendo compatibility
+        // Bypassing verification for Online compatibility
         SSL_set_verify(ssl, SSL_VERIFY_NONE, nullptr);
         SSL_set_verify_result(ssl, X509_V_OK);
         const int ret = SSL_do_handshake(ssl);

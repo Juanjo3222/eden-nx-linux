@@ -141,7 +141,7 @@ Errno TranslateNativeError(int e, CallType call_type = CallType::Other) {
     case WSAENOTCONN:
         return Errno::NOTCONN;
     case WSAEWOULDBLOCK:
-        // [Nextendo] Windows overloads WSAEWOULDBLOCK for a non-blocking connect() that's
+        // [Online] Windows overloads WSAEWOULDBLOCK for a non-blocking connect() that's
         // actually in progress -- POSIX has a distinct EINPROGRESS for that specific case, and
         // everywhere that's not a connect() call, WSAEWOULDBLOCK really does just mean "would
         // block, try again" (EAGAIN). Returning EAGAIN here for connect() told the guest its
@@ -179,7 +179,7 @@ Errno TranslateNativeError(int e, CallType call_type = CallType::Other) {
     case WSAEALREADY:
         return Errno::ALREADY;
     case WSAEISCONN:
-        // [Nextendo] Games that poll a non-blocking connect() by calling connect() again (e.g.
+        // [Online] Games that poll a non-blocking connect() by calling connect() again (e.g.
         // Playtest Program's game-server link) wait for EISCONN. Unmapped, this became EINVAL
         // and the guest never saw the connection complete, so it never sent its TLS ClientHello.
         return Errno::ISCONN;
@@ -717,12 +717,12 @@ PollEvents TranslatePollRevents(short revents) {
     return result;
 }
 
-// [Nextendo] WSAPoll never reports POLLHUP/POLLERR for a peer that closed or reset an
+// [Online] WSAPoll never reports POLLHUP/POLLERR for a peer that closed or reset an
 // already-established TCP connection -- per MSDN, the exceptfds-derived bits it sets only
 // cover OOB data and a failed connect(), never a FIN/RST on a live socket. A socket whose peer
 // hung up therefore polls as revents=0 forever: to the guest that reads as "nothing ready yet"
 // indefinitely instead of "this connection is dead", starving whatever retry/give-up logic
-// depends on ever actually seeing an error. Ryujinx-Nextendo hit and fixed this same Windows
+// depends on ever actually seeing an error. Ryujinx-Online hit and fixed this same Windows
 // gap (see ManagedSocketPollManager.cs's IsPeerHungUp -- measured 142 consecutive empty polls,
 // 38.8s, stuck on a gRPC socket before that fix landed). Observe queued bytes and TCP state
 // instead of trusting WSAPoll's revents alone. Never read here: the guest may have left the
@@ -824,16 +824,16 @@ std::string IPv4AddressToRedactedString(IPv4Address ip_addr) {
     return fmt::format("{}.{}.x.x", ip_addr[0], ip_addr[1]);
 }
 
-// [Nextendo] A game can receive a peer's address as a literal IP string (e.g. baked into a
+// [Online] A game can receive a peer's address as a literal IP string (e.g. baked into a
 // matchmaking ticket) and hand it straight to getaddrinfo -- there is nothing to actually
 // resolve. Falling through to a real lookup on an already-numeric host is exactly the bug
-// Ryujinx-Nextendo's own DnsMitmResolver fix (2026-08-13) diagnosed for Splatoon 3's gRPC/NPLN
+// Ryujinx-Online's own DnsMitmResolver fix (2026-08-13) diagnosed for Splatoon 3's gRPC/NPLN
 // connections: of the endpoints the game opens, only the one resolved by its real hostname
 // worked -- the others completed TCP+TLS+HTTP/2 but never sent a HEADERS frame and closed
 // after ~1s, because whatever canonical name a fallback lookup produced for an already-literal
 // IP was some unrelated host (every redirected hostname shares the same IP, so any lookup that
 // isn't a no-op returns whichever name happens to reverse-resolve for it), and the game builds
-// its HTTP/2 :authority header from that corrupted name. Matches Ryujinx-Nextendo's own fix:
+// its HTTP/2 :authority header from that corrupted name. Matches Ryujinx-Online's own fix:
 // return the literal address as-is, with itself as both address and hostname, and do it BEFORE
 // any redirect/blocklist logic -- a literal IP was never a hostname to redirect or block.
 bool TryParseIPv4Literal(const std::string& host, IPv4Address& out) {
@@ -900,7 +900,7 @@ std::pair<s32, Errno> Poll(std::vector<PollFD>& pollfds, s32 timeout) {
         return {-1, GetAndLogLastError()};
     }
 
-    // [Nextendo] See PeekPeerHungUp's comment (WIN32-only -- WSAPoll's exceptfds gap doesn't
+    // [Online] See PeekPeerHungUp's comment (WIN32-only -- WSAPoll's exceptfds gap doesn't
     // exist on POSIX poll()). Re-check every fd the caller asked to read from that WSAPoll
     // didn't already report ready -- regardless of whether WSAPoll returned 0 or reported some
     // other fd ready -- so a peer that hung up gets surfaced as ready-with-Hup instead of
@@ -996,7 +996,7 @@ Errno Socket::Initialize(Domain domain, Type type, Protocol protocol) {
         return GetAndLogLastError();
     }
 
-    // [Nextendo] Stay ahead of NAT/firewall idle-connection drops regardless of whether the
+    // [Online] Stay ahead of NAT/firewall idle-connection drops regardless of whether the
     // game asked.
     if (type == Type::STREAM) {
         EnableAggressiveTcpKeepAlive(fd);
@@ -1054,10 +1054,10 @@ Errno Socket::Connect(SockAddrIn addr_in) {
         return result;
     }
 
-    // [Nextendo] Splatoon 3's gRPC connection stack doesn't survive Citron's honest
+    // [Online] Splatoon 3's gRPC connection stack doesn't survive Citron's honest
     // non-blocking connect()+EINPROGRESS+poll() cycle reliably -- something in its own
     // retry bookkeeping gives up long before the connection actually finishes, even
-    // though the TCP handshake itself always succeeds. Ryujinx-Nextendo sidesteps this
+    // though the TCP handshake itself always succeeds. Ryujinx-Online sidesteps this
     // entire class of timing issue by never handing the guest an "in progress" status
     // for this connect() at all: it blocks host-side until the handshake genuinely
     // completes and reports the definitive outcome directly (see Ryujinx's own log
@@ -1081,12 +1081,12 @@ Errno Socket::Connect(SockAddrIn addr_in) {
     }
     if (pending_err != Errno::SUCCESS) {
         LOG_ERROR(Network,
-                  "[Nextendo] Connect blocked-wait finished with error, errno={}",
+                  "[Online] Connect blocked-wait finished with error, errno={}",
                   static_cast<int>(pending_err));
         return pending_err;
     }
 
-    LOG_INFO(Network, "[Nextendo] grpc connect completed synchronously (blocked for host "
+    LOG_INFO(Network, "[Online] grpc connect completed synchronously (blocked for host "
                       "completion) -> SUCCESS");
     return Errno::SUCCESS;
 }
@@ -1289,7 +1289,7 @@ Errno Socket::SetBroadcast(bool enable) {
     return SetSockOpt<u32>(fd, SO_BROADCAST, enable ? 1 : 0);
 }
 
-// [Nextendo] See the declaration comment in sockets.h.
+// [Online] See the declaration comment in sockets.h.
 std::pair<bool, Errno> Socket::GetReuseAddr() {
     auto [value, err] = GetSockOpt<u32>(fd, SO_REUSEADDR);
     return {value != 0, err};
@@ -1321,7 +1321,7 @@ std::pair<u32, Errno> Socket::GetRcvBuf() {
     return GetSockOpt<u32>(fd, SO_RCVBUF);
 }
 
-// [Nextendo] SO_SNDTIMEO/SO_RCVTIMEO take a raw DWORD (milliseconds) on Winsock, but POSIX
+// [Online] SO_SNDTIMEO/SO_RCVTIMEO take a raw DWORD (milliseconds) on Winsock, but POSIX
 // requires a struct timeval{tv_sec, tv_usec} instead -- passing the generic SetSockOpt<u32>'s
 // 4-byte int there fails setsockopt with EINVAL (confirmed live: a parked UDP socket's drain
 // thread call site never checked this Errno, so on Linux the timeout silently never applied and
@@ -1367,7 +1367,7 @@ Errno Socket::SetNonBlock(bool enable) {
     return GetAndLogLastError();
 }
 
-// [Nextendo] IPPROTO_TCP-level, so these can't go through the generic SetSockOpt/GetSockOpt
+// [Online] IPPROTO_TCP-level, so these can't go through the generic SetSockOpt/GetSockOpt
 // helpers above (they hardcode SOL_SOCKET). See the declaration comment in sockets.h.
 Errno Socket::SetNoDelay(bool enable) {
     const int value = enable ? 1 : 0;
@@ -1380,7 +1380,7 @@ Errno Socket::SetNoDelay(bool enable) {
     return GetAndLogLastError();
 }
 
-// [Nextendo] getsockopt(IPPROTO_TCP, TCP_NODELAY) on a socket that hasn't finished connect()
+// [Online] getsockopt(IPPROTO_TCP, TCP_NODELAY) on a socket that hasn't finished connect()
 // yet can come back with a short/zero-length value on Windows (confirmed live: the length
 // check below fails on every connect cycle for this exact call). Since `value` is
 // zero-initialized, a short write there silently reports nodelay=false even right after the

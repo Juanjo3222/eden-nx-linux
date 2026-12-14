@@ -24,7 +24,7 @@
 // Open/Read calls. The package replaces the title's cache folder as a whole, so a directory or
 // file the server stopped serving disappears with it, and nothing outside that folder (another
 // title's cache) is ever written.
-namespace Nextendo::PackageBcat {
+namespace Online::PackageBcat {
 inline constexpr std::size_t MaxSize = 32 * 1024 * 1024;
 inline constexpr std::size_t MaxEntries = 512;
 // Same limit as the BCAT DirectoryName / FileName (32 bytes, NUL included).
@@ -87,7 +87,7 @@ inline Contents ReadPackage(std::span<const unsigned char> bytes) {
     if (bytes.empty() || bytes.size() > MaxSize) {
         throw std::runtime_error("Invalid BCAT ZIP size");
     }
-    const auto entries = Nextendo::Zip::ReadAll(bytes, MaxSize, MaxEntries);
+    const auto entries = Online::Zip::ReadAll(bytes, MaxSize, MaxEntries);
     Contents contents;
     std::set<std::string> folded_names;
     for (const auto& entry : entries) {
@@ -179,4 +179,4 @@ inline void Install(std::span<const unsigned char> bytes, const std::filesystem:
         throw;
     }
 }
-} // namespace Nextendo::PackageBcat
+} // namespace Online::PackageBcat

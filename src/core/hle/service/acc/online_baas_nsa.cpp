@@ -19,7 +19,7 @@ namespace Service::Account {
 namespace {
 
 bool Enabled() {
-    const char* env = std::getenv("NEXTENDO_NSA_BAAS");
+    const char* env = std::getenv("ONLINE_NSA_BAAS");
     return env == nullptr || std::string_view{env} != "0";
 }
 
@@ -67,10 +67,10 @@ u64 ChooseAnnouncedNsa(u64 program_id, u64 pid, u64 baas_nsa) {
 }
 
 u64 GetLinkedAccountBaasNsa() {
-    if (!Enabled() || !Common::NextendoAccount::IsLinked()) {
+    if (!Enabled() || !Common::OnlineAccount::IsLinked()) {
         return 0;
     }
-    const u64 pid = Common::NextendoAccount::GetPid();
+    const u64 pid = Common::OnlineAccount::GetPid();
     if (pid == 0) {
         return 0;
     }
@@ -94,14 +94,14 @@ u64 GetLinkedAccountBaasNsa() {
 
     u64 asked = 0;
 #ifdef ENABLE_WEB_SERVICE
-    if (const auto nsa = WebService::NextendoApi::GetAccountNsa()) {
+    if (const auto nsa = WebService::OnlineApi::GetAccountNsa()) {
         asked = ParseBaasNsaHex(*nsa);
     }
 #endif
 
     std::scoped_lock lock{g_mutex};
     // The link may have changed meanwhile: never keep one account's NSA under another.
-    if (g_pid == pid && g_nsa == 0 && asked != 0 && Common::NextendoAccount::GetPid() == pid) {
+    if (g_pid == pid && g_nsa == 0 && asked != 0 && Common::OnlineAccount::GetPid() == pid) {
         g_nsa = asked;
     }
     return g_pid == pid ? g_nsa : 0;

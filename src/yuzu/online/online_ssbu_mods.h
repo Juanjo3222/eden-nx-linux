@@ -22,7 +22,7 @@
 //  - ARCropolis's sdmc:/ultimate/arcropolis resources are installed too.
 //  - Plugins known to conflict (old latency slider, vsync, less-lag, overclock mods) are removed.
 //  - The installed game version is checked first.
-namespace Nextendo::SsbuMods {
+namespace Online::SsbuMods {
 
 constexpr u64 TitleId = 0x01006A800016E000ULL;
 // Minimum game version the current plugin stack supports.
@@ -46,4 +46,4 @@ struct Report {
 // Blocking: downloads, validates and installs. Call from a worker thread.
 Report Install();
 
-} // namespace Nextendo::SsbuMods
+} // namespace Online::SsbuMods

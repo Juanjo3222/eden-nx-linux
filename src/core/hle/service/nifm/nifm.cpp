@@ -377,7 +377,7 @@ public:
         event2 = CreateKEvent(service_context, "IRequest:Event2");
         state = RequestState::NotSubmitted;
 
-        // [Nextendo] ResolveState() (and the event signal it can trigger via UpdateState) would
+        // [Online] ResolveState() (and the event signal it can trigger via UpdateState) would
         // otherwise only run as a side effect of the guest calling GetRequestState/GetResult/
         // Submit again. A title that creates this request, grabs the event handles and just waits
         // on them (Splatoon 3's NPLN-readiness worker spins a timeout=0 WaitSynchronization probe
@@ -402,7 +402,7 @@ public:
     }
 
 private:
-    // [Nextendo] Resolves immediately; parking in OnHold made titles that poll GetRequestState
+    // [Online] Resolves immediately; parking in OnHold made titles that poll GetRequestState
     // hang. Callable from either the IPC-dispatch thread (guest calling GetRequestState/
     // GetResult/Submit) or the CoreTiming thread (state_poll_event above); state_lock, held by
     // every caller, keeps the read-modify-write of `state` and the event signal consistent.
@@ -511,7 +511,7 @@ private:
         LOG_DEBUG(Service_NIFM, "called, new_state={}", static_cast<u32>(new_state));
         state = new_state;
         event1->Signal();
-        // [Nextendo] event2 (the second handle GetSystemEventReadableHandles hands the guest) was
+        // [Online] event2 (the second handle GetSystemEventReadableHandles hands the guest) was
         // never signaled anywhere; a title that waits on it instead of/alongside event1 (Splatoon
         // 3's NPLN-readiness worker) would wait forever. Signal both on every state change until
         // the real, distinct semantics for event2 are known; a spurious extra wake on an

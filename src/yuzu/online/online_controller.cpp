@@ -43,45 +43,45 @@
 #include "web_service/npln_patch_catalog.h"
 #endif
 
-NextendoController::NextendoController(Core::System& system_, QObject* parent)
-    : QObject(parent), system(system_), game_invites(new NextendoGameInvites(system_, this)) {
+OnlineController::OnlineController(Core::System& system_, QObject* parent)
+    : QObject(parent), system(system_), game_invites(new OnlineGameInvites(system_, this)) {
 #ifdef ENABLE_WEB_SERVICE
     WebService::NplnPatchCatalog::StartTitleIndexCheck();
     WebService::GameCatalog::Start();
-    Common::NextendoFriends::SetNameResolver(
-        [](u64 pid) { return WebService::NextendoApi::GetNameByPid(pid); });
+    Common::OnlineFriends::SetNameResolver(
+        [](u64 pid) { return WebService::OnlineApi::GetNameByPid(pid); });
 #endif
     friend_poll_timer.setInterval(30000);
-    connect(&friend_poll_timer, &QTimer::timeout, this, &NextendoController::PollFriends);
+    connect(&friend_poll_timer, &QTimer::timeout, this, &OnlineController::PollFriends);
     friend_poll_timer.start();
 
     // The account is re-read every minute so a name or picture changed on the website shows up
     // here (and in the profile the games read) without signing in again.
     account_timer.setInterval(60000);
-    connect(&account_timer, &QTimer::timeout, this, &NextendoController::RefreshAccount);
+    connect(&account_timer, &QTimer::timeout, this, &OnlineController::RefreshAccount);
     account_timer.start();
 
-    was_linked = Common::NextendoAccount::IsLinked();
+    was_linked = Common::OnlineAccount::IsLinked();
     if (was_linked) {
         // Covers the "already linked, emulator just relaunched" case. A token the server no
         // longer accepts (including one from the old network) signs the user out on the first
         // answer, through HandleSessionLost.
-        account.pid = Common::NextendoAccount::GetPid();
-        account.username = Common::NextendoAccount::GetUsername();
-        account.friend_code = Common::NextendoAccount::GetFriendCode();
+        account.pid = Common::OnlineAccount::GetPid();
+        account.username = Common::OnlineAccount::GetUsername();
+        account.friend_code = Common::OnlineAccount::GetFriendCode();
         ApplyProfileName(account.username);
     }
     RefreshAccount();
     PollFriends();
 }
 
-NextendoController::~NextendoController() = default;
+OnlineController::~OnlineController() = default;
 
-bool NextendoController::IsLinked() const {
-    return Common::NextendoAccount::IsLinked();
+bool OnlineController::IsLinked() const {
+    return Common::OnlineAccount::IsLinked();
 }
 
-QString NextendoController::ResolveGameName(const std::string& app_id_hex,
+QString OnlineController::ResolveGameName(const std::string& app_id_hex,
                                             const std::string& hint_name) const {
     if (app_id_hex.empty()) {
         return {};
@@ -112,7 +112,7 @@ QString NextendoController::ResolveGameName(const std::string& app_id_hex,
     return tr("a game");
 }
 
-QString NextendoController::ResolveGameIcon(const std::string& app_id_hex) const {
+QString OnlineController::ResolveGameIcon(const std::string& app_id_hex) const {
     if (app_id_hex.empty()) {
         return {};
     }
@@ -142,18 +142,18 @@ QString NextendoController::ResolveGameIcon(const std::string& app_id_hex) const
                                    .toBase64());
 }
 
-std::string NextendoController::GetLocalAppId() const {
+std::string OnlineController::GetLocalAppId() const {
     if (!system.IsPoweredOn()) {
         return {};
     }
     return fmt::format("{:016X}", system.GetApplicationProcessProgramID());
 }
 
-int NextendoController::PendingRequests() const {
+int OnlineController::PendingRequests() const {
     return friends.ok ? static_cast<int>(friends.requests.size()) : account.pending_requests;
 }
 
-void NextendoController::SignIn() {
+void OnlineController::SignIn() {
 #ifdef ENABLE_WEB_SERVICE
     if (signing_in) {
         emit StatusChanged(tr("Finish signing in in your browser, then come back here."));
@@ -162,7 +162,7 @@ void NextendoController::SignIn() {
     signing_in = true;
     emit StatusChanged(tr("Finish signing in in your browser, then come back here."));
 
-    QPointer<NextendoController> self(this);
+    QPointer<OnlineController> self(this);
     std::thread{[self] {
         const auto open_url = [self](const std::string& url) {
             if (!self) {
@@ -188,7 +188,7 @@ void NextendoController::SignIn() {
                 Qt::QueuedConnection);
         };
 
-        auto login_result = WebService::NextendoApi::SignInWithBrowser(open_url);
+        auto login_result = WebService::OnlineApi::SignInWithBrowser(open_url);
 
         if (!self) {
             return;
@@ -199,7 +199,7 @@ void NextendoController::SignIn() {
                 if (!self) {
                     return;
                 }
-                NextendoController& c = *self;
+                OnlineController& c = *self;
                 c.signing_in = false;
                 if (!result.ok) {
                     emit c.SignInFinished();
@@ -208,7 +208,7 @@ void NextendoController::SignIn() {
                     return;
                 }
 
-                Common::NextendoAccount::Save(result.pid, result.username, result.friend_code,
+                Common::OnlineAccount::Save(result.pid, result.username, result.friend_code,
                                               result.token);
                 c.was_linked = true;
                 c.ResetState();
@@ -221,7 +221,7 @@ void NextendoController::SignIn() {
                 c.account.avatar_version = result.avatar_version;
                 c.ApplyProfileName(result.username);
                 c.LoadOwnAvatar(result.pid, result.avatar_version);
-                Common::NextendoFriends::SetLocalStatus(Common::NextendoFriends::PresenceOnline);
+                Common::OnlineFriends::SetLocalStatus(Common::OnlineFriends::PresenceOnline);
                 emit c.AccountLinked();
                 emit c.AccountUpdated();
                 emit c.SignInFinished();
@@ -237,8 +237,8 @@ void NextendoController::SignIn() {
 #endif
 }
 
-void NextendoController::ResetState() {
-    Common::NextendoFriends::Set({});
+void OnlineController::ResetState() {
+    Common::OnlineFriends::Set({});
     last_known_status.clear();
     offline_streak.clear();
     last_known_requests.clear();
@@ -250,13 +250,13 @@ void NextendoController::ResetState() {
     own_avatar_loading_version = -1;
 }
 
-void NextendoController::SignOut() {
+void OnlineController::SignOut() {
 #ifdef ENABLE_WEB_SERVICE
     // Tell the server (offline + end this app session) without making the user wait for it.
-    const std::string token = Common::NextendoAccount::GetToken();
-    std::thread{[token] { WebService::NextendoApi::RevokeSession(token); }}.detach();
+    const std::string token = Common::OnlineAccount::GetToken();
+    std::thread{[token] { WebService::OnlineApi::RevokeSession(token); }}.detach();
 #endif
-    Common::NextendoAccount::Clear();
+    Common::OnlineAccount::Clear();
     was_linked = false;
     ResetState();
     emit AccountUnlinked();
@@ -265,8 +265,8 @@ void NextendoController::SignOut() {
     emit StatusChanged(tr("Signed out of your Online account."));
 }
 
-void NextendoController::HandleSessionLost() {
-    if (!was_linked || Common::NextendoAccount::IsLinked()) {
+void OnlineController::HandleSessionLost() {
+    if (!was_linked || Common::OnlineAccount::IsLinked()) {
         return;
     }
     was_linked = false;
@@ -277,28 +277,28 @@ void NextendoController::HandleSessionLost() {
     emit StatusChanged(tr("Your Online session ended. Sign in again to see your friends."));
 }
 
-void NextendoController::ManualSaveDownload(u64 title_id) {
+void OnlineController::ManualSaveDownload(u64 title_id) {
 #ifdef ENABLE_WEB_SERVICE
     // Writing into the save directory while a live session has it mounted crashes it.
     if (system.IsPoweredOn()) {
         emit StatusChanged(tr("Stop the running game before downloading a cloud save."));
         return;
     }
-    if (Service::OLSC::NextendoIsland::IsStrict(title_id)) {
+    if (Service::OLSC::OnlineIsland::IsStrict(title_id)) {
         emit StatusChanged(tr("Your island is restored from the game: press - on the title "
                               "screen and open the island backup settings."));
         return;
     }
-    if (!WebService::NextendoApi::Features::CloudSaves ||
-        !Nextendo::CompatibleTitles::Table().count(title_id)) {
+    if (!WebService::OnlineApi::Features::CloudSaves ||
+        !Online::CompatibleTitles::Table().count(title_id)) {
         emit StatusChanged(tr("This game doesn't support cloud saves."));
         return;
     }
 
     emit StatusChanged(tr("Downloading save from the cloud..."));
-    QPointer<NextendoController> self(this);
+    QPointer<OnlineController> self(this);
     std::thread{[this, self, title_id] {
-        Nextendo::SaveSync::Pull(system, title_id, /*force=*/true);
+        Online::SaveSync::Pull(system, title_id, /*force=*/true);
         if (!self) {
             return;
         }
@@ -317,11 +317,11 @@ void NextendoController::ManualSaveDownload(u64 title_id) {
 #endif
 }
 
-void NextendoController::QuickStart(u64 title_id) {
+void OnlineController::QuickStart(u64 title_id) {
     emit QuickStartRequested(title_id);
 }
 
-void NextendoController::ApplyProfileName(const std::string& name) {
+void OnlineController::ApplyProfileName(const std::string& name) {
     if (name.empty()) {
         return;
     }
@@ -350,17 +350,17 @@ void NextendoController::ApplyProfileName(const std::string& name) {
 
     profile_manager.SetProfileBase(uuid, profile);
     profile_manager.WriteUserSaveFile();
-    LOG_INFO(Frontend, "[Nextendo] Renamed the active profile to the account nickname");
+    LOG_INFO(Frontend, "[Online] Renamed the active profile to the account nickname");
 }
 
-void NextendoController::RefreshAccount() {
+void OnlineController::RefreshAccount() {
 #ifdef ENABLE_WEB_SERVICE
-    if (!Common::NextendoAccount::IsLinked()) {
+    if (!Common::OnlineAccount::IsLinked()) {
         return;
     }
-    const u64 generation = Common::NextendoAccount::GetGeneration();
-    std::thread{[generation, guard = QPointer<NextendoController>(this)] {
-        auto fetched = WebService::NextendoApi::GetMe();
+    const u64 generation = Common::OnlineAccount::GetGeneration();
+    std::thread{[generation, guard = QPointer<OnlineController>(this)] {
+        auto fetched = WebService::OnlineApi::GetMe();
         if (!guard) {
             return;
         }
@@ -370,19 +370,19 @@ void NextendoController::RefreshAccount() {
                 if (!guard) {
                     return;
                 }
-                NextendoController& c = *guard;
+                OnlineController& c = *guard;
                 if (me.signed_out) {
                     c.HandleSessionLost();
                     return;
                 }
-                if (!me.ok || generation != Common::NextendoAccount::GetGeneration() ||
-                    me.pid != Common::NextendoAccount::GetPid()) {
+                if (!me.ok || generation != Common::OnlineAccount::GetGeneration() ||
+                    me.pid != Common::OnlineAccount::GetPid()) {
                     return; // out of reach, or signed out/switched while in flight
                 }
-                if (me.username != Common::NextendoAccount::GetUsername() ||
-                    me.friend_code != Common::NextendoAccount::GetFriendCode()) {
-                    Common::NextendoAccount::Save(me.pid, me.username, me.friend_code,
-                                                  Common::NextendoAccount::GetToken());
+                if (me.username != Common::OnlineAccount::GetUsername() ||
+                    me.friend_code != Common::OnlineAccount::GetFriendCode()) {
+                    Common::OnlineAccount::Save(me.pid, me.username, me.friend_code,
+                                                  Common::OnlineAccount::GetToken());
                 }
                 c.ApplyProfileName(me.username);
                 c.account = me;
@@ -396,7 +396,7 @@ void NextendoController::RefreshAccount() {
 #endif
 }
 
-void NextendoController::LoadOwnAvatar(u64 pid, s64 avatar_version) {
+void OnlineController::LoadOwnAvatar(u64 pid, s64 avatar_version) {
 #ifdef ENABLE_WEB_SERVICE
     if (avatar_version == 0) {
         own_avatar_version = 0;
@@ -409,8 +409,8 @@ void NextendoController::LoadOwnAvatar(u64 pid, s64 avatar_version) {
         return;
     }
     own_avatar_loading_version = avatar_version;
-    std::thread{[pid, avatar_version, guard = QPointer<NextendoController>(this)] {
-        const auto bytes = WebService::NextendoApi::GetAvatar(pid, avatar_version);
+    std::thread{[pid, avatar_version, guard = QPointer<OnlineController>(this)] {
+        const auto bytes = WebService::OnlineApi::GetAvatar(pid, avatar_version);
         if (!guard) {
             return;
         }
@@ -421,7 +421,7 @@ void NextendoController::LoadOwnAvatar(u64 pid, s64 avatar_version) {
         QMetaObject::invokeMethod(
             guard.data(),
             [guard, pid, avatar_version, image] {
-                if (!guard || Common::NextendoAccount::GetPid() != pid ||
+                if (!guard || Common::OnlineAccount::GetPid() != pid ||
                     guard->own_avatar_loading_version != avatar_version) {
                     return;
                 }
@@ -447,7 +447,7 @@ void NextendoController::LoadOwnAvatar(u64 pid, s64 avatar_version) {
 #endif
 }
 
-void NextendoController::WriteProfileAvatar(const Common::UUID& uuid, const QByteArray& bytes) {
+void OnlineController::WriteProfileAvatar(const Common::UUID& uuid, const QByteArray& bytes) {
     QImage image;
     if (!image.loadFromData(bytes)) {
         return;
@@ -466,23 +466,23 @@ void NextendoController::WriteProfileAvatar(const Common::UUID& uuid, const QByt
     }
 }
 
-void NextendoController::RefreshFriendCache() {
+void OnlineController::RefreshFriendCache() {
     PollFriends();
 }
 
-void NextendoController::NotifyFriendRequestSent(const QString& friend_code) {
+void OnlineController::NotifyFriendRequestSent(const QString& friend_code) {
     emit FriendRequestSent(friend_code);
 }
 
-void NextendoController::PollFriends() {
+void OnlineController::PollFriends() {
 #ifdef ENABLE_WEB_SERVICE
-    if (!Common::NextendoAccount::IsLinked()) {
+    if (!Common::OnlineAccount::IsLinked()) {
         return;
     }
 
-    const u64 generation = Common::NextendoAccount::GetGeneration();
-    std::thread{[generation, self = QPointer<NextendoController>(this)] {
-        auto fetched = WebService::NextendoApi::GetFriends();
+    const u64 generation = Common::OnlineAccount::GetGeneration();
+    std::thread{[generation, self = QPointer<OnlineController>(this)] {
+        auto fetched = WebService::OnlineApi::GetFriends();
         if (!self) {
             return;
         }
@@ -493,15 +493,15 @@ void NextendoController::PollFriends() {
                 if (!self) {
                     return;
                 }
-                NextendoController& c = *self;
+                OnlineController& c = *self;
                 if (!list.ok) {
                     c.HandleSessionLost(); // no-op unless the server rejected the session
                     return;
                 }
-                if (generation != Common::NextendoAccount::GetGeneration()) {
+                if (generation != Common::OnlineAccount::GetGeneration()) {
                     return;
                 }
-                std::vector<Common::NextendoFriends::Entry> cache;
+                std::vector<Common::OnlineFriends::Entry> cache;
                 cache.reserve(list.friends.size());
                 for (const auto& entry : list.friends) {
                     const auto decoded_image =
@@ -511,7 +511,7 @@ void NextendoController::PollFriends() {
                                      std::vector<u8>(decoded_image.begin(), decoded_image.end()),
                                      0, false, std::strtoull(entry.app_id.c_str(), nullptr, 16)});
                 }
-                Common::NextendoFriends::Set(std::move(cache));
+                Common::OnlineFriends::Set(std::move(cache));
                 // The guest's INotificationService only signals once at construction; tell any
                 // Friends viewer already on screen that real data showed up.
                 Service::Friend::NotifyFriendsListUpdated();

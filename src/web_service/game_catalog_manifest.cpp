@@ -128,7 +128,7 @@ Json VerifyEnvelope(const std::string& envelope, const std::string& public_key) 
 
 } // namespace
 
-Nextendo::CompatibleTitles::CatalogRequirements VerifyCatalog(const std::string& envelope,
+Online::CompatibleTitles::CatalogRequirements VerifyCatalog(const std::string& envelope,
                                                               const std::string& public_key,
                                                               std::int64_t now,
                                                               bool allow_expired) {
@@ -144,7 +144,7 @@ Nextendo::CompatibleTitles::CatalogRequirements VerifyCatalog(const std::string&
         throw std::runtime_error("Game catalog outside its validity period");
     }
 
-    Nextendo::CompatibleTitles::CatalogRequirements result;
+    Online::CompatibleTitles::CatalogRequirements result;
     result.revision = doc.at("revision").get<std::uint64_t>();
     result.expires_at = expires;
 

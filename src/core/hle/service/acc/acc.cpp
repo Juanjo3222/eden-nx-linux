@@ -57,7 +57,7 @@ namespace Service::Account {
 namespace {
 
 // The BAAS id_token read through LoadIdTokenCache. NEX parses it before logging in, so it must be
-// a real RS256 JWT. Key comes from NEXTENDO_BAAS_SIGNING_KEY or nextendo_baas.pem, else generated.
+// a real RS256 JWT. Key comes from ONLINE_BAAS_SIGNING_KEY or online_baas.pem, else generated.
 constexpr const char* BaasIssuer = "https://e0d67c509fb203858ebcb2fe3f88c2aa.baas.nintendo.com";
 constexpr const char* BaasJku =
     "https://e0d67c509fb203858ebcb2fe3f88c2aa.baas.nintendo.com/1.0.0/certificates";
@@ -109,7 +109,7 @@ EVP_PKEY* GetBaasSigningKey() {
     static EVP_PKEY* key = []() -> EVP_PKEY* {
         std::string pem;
 
-        if (const char* env = std::getenv("NEXTENDO_BAAS_SIGNING_KEY"); env && *env) {
+        if (const char* env = std::getenv("ONLINE_BAAS_SIGNING_KEY"); env && *env) {
             pem = env;
         } else if (const auto file = Common::FS::ReadStringFromFile(
                        std::filesystem::path{"nextendo_baas.pem"}, Common::FS::FileType::TextFile);
@@ -123,11 +123,11 @@ EVP_PKEY* GetBaasSigningKey() {
                 EVP_PKEY* loaded = PEM_read_bio_PrivateKey(bio, nullptr, nullptr, nullptr);
                 BIO_free(bio);
                 if (loaded) {
-                    LOG_INFO(Service_ACC, "[Nextendo] Using the supplied BAAS signing key");
+                    LOG_INFO(Service_ACC, "[Online] Using the supplied BAAS signing key");
                     return loaded;
                 }
                 LOG_WARNING(Service_ACC,
-                            "[Nextendo] BAAS signing key could not be parsed; generating one");
+                            "[Online] BAAS signing key could not be parsed; generating one");
             }
         }
 
@@ -143,7 +143,7 @@ EVP_PKEY* GetBaasSigningKey() {
                 EVP_PKEY* loaded = PEM_read_bio_PrivateKey(bio, nullptr, nullptr, nullptr);
                 BIO_free(bio);
                 if (loaded) {
-                    LOG_DEBUG(Service_ACC, "[Nextendo] Using the persisted auto-generated BAAS signing key");
+                    LOG_DEBUG(Service_ACC, "[Online] Using the persisted auto-generated BAAS signing key");
                     return loaded;
                 }
             }
@@ -151,7 +151,7 @@ EVP_PKEY* GetBaasSigningKey() {
 
         EVP_PKEY* generated = EVP_RSA_gen(2048);
         if (!generated) {
-            LOG_ERROR(Service_ACC, "[Nextendo] Failed to generate a BAAS signing key");
+            LOG_ERROR(Service_ACC, "[Online] Failed to generate a BAAS signing key");
             return generated;
         }
 
@@ -166,7 +166,7 @@ EVP_PKEY* GetBaasSigningKey() {
                     std::string_view{data, static_cast<size_t>(len)});
                 if (written > 0) {
                     LOG_DEBUG(Service_ACC,
-                             "[Nextendo] Generated and persisted a new BAAS signing key at {}",
+                             "[Online] Generated and persisted a new BAAS signing key at {}",
                              auto_key_path.string());
                 }
             }
@@ -208,7 +208,7 @@ std::string SignRs256(std::string_view signing_input) {
     }
 
     if (signature.empty()) {
-        LOG_ERROR(Service_ACC, "[Nextendo] Failed to sign the BAAS id_token");
+        LOG_ERROR(Service_ACC, "[Online] Failed to sign the BAAS id_token");
     }
 
     EVP_MD_CTX_free(ctx);
@@ -257,13 +257,13 @@ std::string GetInstalledTitleVersion(Core::System& system) {
 }
 
 u64 ConfiguredTestPid() {
-    const std::string pid_setting = Settings::values.nextendo_pid.GetValue();
+    const std::string pid_setting = Settings::values.online_pid.GetValue();
     if (!pid_setting.empty()) {
         try {
             return std::stoull(pid_setting);
         } catch (...) {}
     }
-    const char* pid_env = std::getenv("NEXTENDO_PID");
+    const char* pid_env = std::getenv("ONLINE_PID");
     if (pid_env && *pid_env) {
         try {
             return std::stoull(pid_env);
@@ -284,19 +284,19 @@ std::string BuildIdToken(const std::string& installed_version, u64 program_id) {
     // Website account credentials stay in the desktop client.
     std::string nnex_claim;
     if (const u64 test_pid = ConfiguredTestPid();
-        !Common::NextendoAccount::IsLinked() && test_pid != 0) {
+        !Common::OnlineAccount::IsLinked() && test_pid != 0) {
         // Unsigned test identity; NPLN servers only honour it in the bare-PID test range.
         nnex_claim = fmt::format(R"("npid":"{}",)", test_pid);
     }
 
-    // [Nextendo] The console's own nnAccount module expects a "nintendo" claim dictionary
+    // [Online] The console's own nnAccount module expects a "nintendo" claim dictionary
     // with device metadata (dt, pc, di, sn, ist) -- without it, nnAccount's local schema
     // check rejects an otherwise well-formed, correctly-signed token even though the server
-    // side has nothing to complain about. Matches Ryujinx-Nextendo's own fix for the exact
+    // side has nothing to complain about. Matches Ryujinx-Online's own fix for the exact
     // same shape of failure (their commit message: "the console receives HTTP 200 but
     // rejects the body because the JWT schema doesn't match what nnAccount expects").
     // Reuses the same device id for both the top-level "di" and the nested one, matching
-    // Ryujinx-Nextendo's own token (a single deviceId feeding both places).
+    // Ryujinx-Online's own token (a single deviceId feeding both places).
     const std::string device_id = RandomHex(0x10);
     const std::string nintendo_claim = fmt::format(
         R"("nintendo":{{"dt":"NX Prod 1","pc":"HAC","di":"{}","sn":"XAW10000000000","ist":false}},)",
@@ -308,7 +308,7 @@ std::string BuildIdToken(const std::string& installed_version, u64 program_id) {
     }
     // Shared Classics endpoints need an explicit catalogue even when control
     // metadata supplies no display version. The server still authenticates the
-    // enclosed Nextendo proof; this application ID is a routing scope only.
+    // enclosed Online proof; this application ID is a routing scope only.
     if (IsClassicsApplication(program_id) || program_id == 0x0100A3D008C5C000ULL ||
         program_id == 0x0100559011740000ULL) {
         tv_claim += fmt::format(R"("app_id":"{:016X}",)", program_id);
@@ -338,7 +338,7 @@ std::vector<u8> GetIdTokenBytes(Core::System& system) {
 
     std::lock_guard lock{mutex};
 
-    const u64 generation = Common::NextendoAccount::GetGeneration();
+    const u64 generation = Common::OnlineAccount::GetGeneration();
     const std::string installed_version = GetInstalledTitleVersion(system);
     const u64 test_pid = ConfiguredTestPid();
     const u64 program_id = GetIdTokenProgramId(system);
@@ -348,7 +348,7 @@ std::vector<u8> GetIdTokenBytes(Core::System& system) {
         program_id != cached_program_id) {
         if (IsClassicsApplication(program_id)) {
             LOG_INFO(Service_ACC,
-                     "[Nextendo] Classics authentication scope: title={:016X} version_present={}",
+                     "[Online] Classics authentication scope: title={:016X} version_present={}",
                      program_id, !installed_version.empty());
         }
         const std::string token = BuildIdToken(installed_version, program_id);
@@ -358,7 +358,7 @@ std::vector<u8> GetIdTokenBytes(Core::System& system) {
         cached_version = installed_version;
         cached_test_pid = test_pid;
         cached_program_id = program_id;
-        LOG_INFO(Service_ACC, "[Nextendo] Issued a signed BAAS id_token ({} bytes)", cached.size());
+        LOG_INFO(Service_ACC, "[Online] Issued a signed BAAS id_token ({} bytes)", cached.size());
     }
 
     return cached;
@@ -385,15 +385,15 @@ static std::filesystem::path GetImagePath(const Common::UUID& uuid) {
            fmt::format("system/save/8000000000000010/su/avators/{}.jpg", uuid.FormattedString());
 }
 
-static void SeedImageFromNextendoIfMissing(const Common::UUID& uuid) {
+static void SeedImageFromOnlineIfMissing(const Common::UUID& uuid) {
     const auto path = GetImagePath(uuid);
     if (Common::FS::Exists(path)) {
         return;
     }
-    if (!Common::NextendoAccount::IsLinked()) {
+    if (!Common::OnlineAccount::IsLinked()) {
         return;
     }
-    const auto jpeg = Common::NextendoAvatar::GetSelfJPEG();
+    const auto jpeg = Common::OnlineAvatar::GetSelfJPEG();
     if (jpeg.empty()) {
         return;
     }
@@ -501,7 +501,7 @@ private:
     }
 
     void GetNintendoAccountUserResourceCache(HLERequestContext& ctx) {
-        LOG_DEBUG(Service_ACC, "[Nextendo] GetNintendoAccountUserResourceCache called");
+        LOG_DEBUG(Service_ACC, "[Online] GetNintendoAccountUserResourceCache called");
 
         const u64 pid = account_id.Hash();
         std::vector<u8> nas_user_base(0x68, 0);
@@ -838,7 +838,7 @@ protected:
         IPC::ResponseBuilder rb{ctx, 3};
         rb.Push(ResultSuccess);
 
-        SeedImageFromNextendoIfMissing(user_id);
+        SeedImageFromOnlineIfMissing(user_id);
 
         const Common::FS::IOFile image(GetImagePath(user_id), Common::FS::FileAccessMode::Read,
                                        Common::FS::FileType::BinaryFile);
@@ -867,7 +867,7 @@ protected:
         IPC::ResponseBuilder rb{ctx, 3};
         rb.Push(ResultSuccess);
 
-        SeedImageFromNextendoIfMissing(user_id);
+        SeedImageFromOnlineIfMissing(user_id);
 
         const Common::FS::IOFile image(GetImagePath(user_id), Common::FS::FileAccessMode::Read,
                                        Common::FS::FileType::BinaryFile);
@@ -1050,7 +1050,7 @@ public:
 
     void LoadIdTokenCache(HLERequestContext& ctx) {
         const std::vector<u8> token_bytes = GetIdTokenBytes(system);
-        LOG_INFO(Service_ACC, "[Nextendo] Providing BAAS ID token in async interface ({} bytes)",
+        LOG_INFO(Service_ACC, "[Online] Providing BAAS ID token in async interface ({} bytes)",
                  token_bytes.size());
 
         WriteIdToken(ctx, token_bytes);
@@ -1120,7 +1120,7 @@ private:
 
     void GetNetworkServiceLicenseKind(HLERequestContext& ctx) {
         // nn::account::NetworkServiceLicenseKind: 0 NoSubscription, 1 Subscribed.
-        LOG_INFO(Service_ACC, "[Nextendo] GetNetworkServiceLicenseKind -> Subscribed");
+        LOG_INFO(Service_ACC, "[Online] GetNetworkServiceLicenseKind -> Subscribed");
         IPC::ResponseBuilder rb{ctx, 3};
         rb.Push(ResultSuccess);
         rb.Push<u32>(1);
@@ -1174,7 +1174,7 @@ public:
         if (parameters.size() >= StateOffset + StateSize) {
             std::memcpy(state.data(), parameters.data() + StateOffset, StateSize);
             const auto scope_end = std::find(parameters.begin(), parameters.begin() + StateOffset, 0);
-            LOG_INFO(Service_ACC, "[Nextendo] Nintendo Account authorization requested, scope='{}'",
+            LOG_INFO(Service_ACC, "[Online] Nintendo Account authorization requested, scope='{}'",
                      std::string(parameters.begin(), scope_end));
         }
         std::random_device rd;
@@ -1193,7 +1193,7 @@ private:
     }
 
     void InvokeWithoutInteractionAsync(HLERequestContext& ctx) {
-        LOG_INFO(Service_ACC, "[Nextendo] Nintendo Account authorization invoked");
+        LOG_INFO(Service_ACC, "[Online] Nintendo Account authorization invoked");
         IPC::ResponseBuilder rb{ctx, 2, 0, 1};
         rb.Push(ResultSuccess);
         rb.PushIpcInterface<AuthorizationRequestAsyncInterface>(system);
@@ -1207,7 +1207,7 @@ private:
 
     void WriteString(HLERequestContext& ctx, std::span<const u8> value) {
         const std::size_t size = std::min(value.size(), ctx.GetWriteBufferSize());
-        LOG_INFO(Service_ACC, "[Nextendo] Nintendo Account authorization: {} of {} bytes returned",
+        LOG_INFO(Service_ACC, "[Online] Nintendo Account authorization: {} of {} bytes returned",
                  size, value.size());
         ctx.WriteBuffer(value.data(), size);
         IPC::ResponseBuilder rb{ctx, 3};
@@ -1221,7 +1221,7 @@ private:
 
     void GetIdToken(HLERequestContext& ctx) {
         const std::vector<u8> token = GetIdTokenBytes(system);
-        LOG_INFO(Service_ACC, "[Nextendo] Providing Nintendo Account id_token ({} bytes)",
+        LOG_INFO(Service_ACC, "[Online] Providing Nintendo Account id_token ({} bytes)",
                  token.size());
         WriteString(ctx, token);
     }
@@ -1234,7 +1234,7 @@ private:
                                                  live.size());
             state = live;
         }
-        LOG_INFO(Service_ACC, "[Nextendo] Nintendo Account authorization state read");
+        LOG_INFO(Service_ACC, "[Online] Nintendo Account authorization state read");
         // nn::account::nas::State is returned in a 0x80-byte pointer buffer (type 0x1A), not raw.
         ctx.WriteBuffer(state);
         IPC::ResponseBuilder rb{ctx, 2};
@@ -1275,7 +1275,7 @@ public:
 private:
     u64 GetEffectivePid() const {
         const u64 raw_pid = []() -> u64 {
-            if (const u64 linked = Common::NextendoAccount::GetPid(); linked != 0) {
+            if (const u64 linked = Common::OnlineAccount::GetPid(); linked != 0) {
                 return linked;
             }
             return ConfiguredTestPid();
@@ -1285,19 +1285,19 @@ private:
             return 0xcafe;
         }
 
-        // [Nextendo] Version gate: refuse to present a real PID for a title whose installed
-        // version isn't exactly the one Nextendo's servers require, reusing the exact same
+        // [Online] Version gate: refuse to present a real PID for a title whose installed
+        // version isn't exactly the one Online's servers require, reusing the exact same
         // server-side refusal as "no account linked" (0xcafe is not a real registered
         // account, so the gated server rejects it) rather than inventing a new failure mode.
         // Keeps outdated clients off the servers entirely -- reduces load from clients that
         // can't speak the wire format the server expects, and keeps the playerbase from
         // fragmenting across versions.
         const u64 program_id = GetIdTokenProgramId(system);
-        if (Nextendo::CompatibleTitles::Table().contains(program_id)) {
+        if (Online::CompatibleTitles::Table().contains(program_id)) {
             const std::string installed_version = GetInstalledTitleVersion(system);
-            if (!Nextendo::CompatibleTitles::IsVersionOk(program_id, installed_version)) {
+            if (!Online::CompatibleTitles::IsVersionOk(program_id, installed_version)) {
                 LOG_WARNING(Service_ACC,
-                            "[Nextendo] Refusing online PID: installed version isn't the exact "
+                            "[Online] Refusing online PID: installed version isn't the exact "
                             "version this title requires for online play");
                 return 0xcafe;
             }
@@ -1306,11 +1306,11 @@ private:
         return raw_pid;
     }
 
-    // True when effective_pid (from GetEffectivePid) is the linked Nextendo account, not the
+    // True when effective_pid (from GetEffectivePid) is the linked Online account, not the
     // anonymous or version-gated stub.
     static bool IsLinkedAccountPid(u64 effective_pid) {
-        return Common::NextendoAccount::IsLinked() && effective_pid != 0 &&
-               effective_pid == Common::NextendoAccount::GetPid();
+        return Common::OnlineAccount::IsLinked() && effective_pid != 0 &&
+               effective_pid == Common::OnlineAccount::GetPid();
     }
 
     void CheckAvailability(HLERequestContext& ctx) {
@@ -1319,7 +1319,7 @@ private:
         rb.Push(ResultSuccess);
     }
 
-    // [Nextendo] The NSA handed to the running title: in Animal Crossing: New Horizons, the
+    // [Online] The NSA handed to the running title: in Animal Crossing: New Horizons, the
     // linked account's baasUserID (that of a real Switch, see online_baas_nsa.h) so a Switch and
     // the emulator see each other as friends; the pid elsewhere and when it is unknown.
     u64 AnnouncedAccountId() const {
@@ -1337,7 +1337,7 @@ private:
     void GetAccountId(HLERequestContext& ctx) {
         u64 account_id = AnnouncedAccountId();
         // The PID is accepted as a bare identity by the online service, so never log its value.
-        LOG_DEBUG(Service_ACC, "[Nextendo] Returning the linked account's Network ID");
+        LOG_DEBUG(Service_ACC, "[Online] Returning the linked account's Network ID");
 
         IPC::ResponseBuilder rb{ctx, 4};
         rb.Push(ResultSuccess);
@@ -1350,7 +1350,7 @@ private:
         // The game is going online and reads the user base (country) right after: start the
         // account country lookup now, without waiting for it.
         if (IsLinkedAccountPid(GetEffectivePid())) {
-            PrepareNextendoAccountCountry();
+            PrepareOnlineAccountCountry();
         }
 
         IPC::ResponseBuilder rb{ctx, 2, 0, 1};
@@ -1380,7 +1380,7 @@ private:
 
     void LoadIdTokenCache(HLERequestContext& ctx) {
         const std::vector<u8> token_bytes = GetIdTokenBytes(system);
-        LOG_INFO(Service_ACC, "[Nextendo] Providing BAAS ID token ({} bytes)", token_bytes.size());
+        LOG_INFO(Service_ACC, "[Online] Providing BAAS ID token ({} bytes)", token_bytes.size());
 
         WriteIdToken(ctx, token_bytes);
 
@@ -1395,8 +1395,8 @@ private:
         // NasUserBase is the fixed output pointer (C), not the B resource buffer.
         // SDK GetBirthday reads a NUL-terminated date from offset zero.
         if (ctx.BufferDescriptorC().empty() ||
-            ctx.BufferDescriptorC()[0].Size() < NextendoCachedAccountInfo.size()) {
-            LOG_ERROR(Service_ACC, "[Nextendo account cache] Missing/short user-base buffer");
+            ctx.BufferDescriptorC()[0].Size() < OnlineCachedAccountInfo.size()) {
+            LOG_ERROR(Service_ACC, "[Online account cache] Missing/short user-base buffer");
             IPC::ResponseBuilder rb{ctx, 2};
             rb.Push(ResultInvalidArrayLength);
             return;
@@ -1404,8 +1404,8 @@ private:
         // The linked account's country, only when its identity is the one presented to the game.
         // Empty keeps the field zeroed, as before.
         const std::string country =
-            IsLinkedAccountPid(account_id) ? GetNextendoAccountCountry() : std::string{};
-        const auto user_base = MakeNextendoCachedAccountInfo(country);
+            IsLinkedAccountPid(account_id) ? GetOnlineAccountCountry() : std::string{};
+        const auto user_base = MakeOnlineCachedAccountInfo(country);
         ctx.WriteBufferC(user_base.data(), user_base.size(), 0);
 
         if (!ctx.BufferDescriptorB().empty()) {
@@ -1413,7 +1413,7 @@ private:
             ctx.WriteBufferB(resource.data(), resource.size(), 0);
         }
         LOG_INFO(Service_ACC,
-                 "[Nextendo account cache] Returned 0x68-byte user base; shared "
+                 "[Online account cache] Returned 0x68-byte user base; shared "
                  "birthday=2000-01-01; country {}.",
                  country.size() == 2 ? "set" : "empty");
 
@@ -1432,7 +1432,7 @@ private:
     }
 
     void LoadNetworkServiceLicenseKindAsync(HLERequestContext& ctx) {
-        LOG_INFO(Service_ACC, "[Nextendo] LoadNetworkServiceLicenseKindAsync called");
+        LOG_INFO(Service_ACC, "[Online] LoadNetworkServiceLicenseKindAsync called");
 
         auto async_context = std::make_shared<IAsyncNetworkServiceLicenseKindContext>(system);
 

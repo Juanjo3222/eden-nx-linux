@@ -37,13 +37,13 @@
 #if __has_include("web_service/online_secrets.h")
 #include "web_service/online_secrets.h"
 #else
-namespace WebService::NextendoApi {
+namespace WebService::OnlineApi {
 // Public client id of the emulator (not a secret). CI writes the same value into the header.
 constexpr const char* AppClientId = "oe_q7Lm2Vx9Tc4R";
-} // namespace WebService::NextendoApi
+} // namespace WebService::OnlineApi
 #endif
 
-namespace WebService::NextendoApi {
+namespace WebService::OnlineApi {
 
 namespace {
 
@@ -314,7 +314,7 @@ bool ClearSessionIfRejected(const httplib::Result& result, const std::string& to
     if (!result || result->status != 401) {
         return false;
     }
-    if (Common::NextendoAccount::ClearIfTokenMatches(token)) {
+    if (Common::OnlineAccount::ClearIfTokenMatches(token)) {
         LOG_WARNING(WebService, "The Online server rejected the stored session; signing out");
     }
     return true;
@@ -351,7 +351,7 @@ std::string ErrorCodeFrom(const std::string& payload) {
 std::string Mutate(const std::string& method, const std::string& path, const std::string& body,
                    const char* content_type = "application/json",
                    std::string* response_body = nullptr) {
-    const std::string token = Common::NextendoAccount::GetToken();
+    const std::string token = Common::OnlineAccount::GetToken();
     if (token.empty()) {
         return NotSignedInMessage;
     }
@@ -432,13 +432,13 @@ std::optional<std::vector<u8>> FetchAvatar(u64 pid, s64 version) {
 
 std::string BaseUrl() {
     static const std::string url = [] {
-        const char* env = std::getenv("NEXTENDO_API");
+        const char* env = std::getenv("ONLINE_API");
         if (env && *env) {
             if (const auto sanitized = SanitizeBaseUrl(env)) {
                 return *sanitized;
             }
             LOG_WARNING(WebService,
-                        "Ignoring NEXTENDO_API=\"{}\": only https://{} or loopback may receive "
+                        "Ignoring ONLINE_API=\"{}\": only https://{} or loopback may receive "
                         "the account token",
                         env, CanonicalHost);
         }
@@ -613,7 +613,7 @@ void RevokeSession(const std::string& token) {
 OnlineStatus GetOnlineStatus() {
     OnlineStatus out;
 
-    const std::string token = Common::NextendoAccount::GetToken();
+    const std::string token = Common::OnlineAccount::GetToken();
     if (token.empty()) {
         return out;
     }
@@ -650,7 +650,7 @@ OnlineStatus GetOnlineStatus() {
 Me GetMe() {
     Me out;
 
-    const std::string token = Common::NextendoAccount::GetToken();
+    const std::string token = Common::OnlineAccount::GetToken();
     if (token.empty()) {
         out.error = NotSignedInMessage;
         return out;
@@ -722,7 +722,7 @@ Profile GetProfile() {
 }
 
 std::optional<std::string> GetAccountCountry() {
-    const std::string token = Common::NextendoAccount::GetToken();
+    const std::string token = Common::OnlineAccount::GetToken();
     if (token.empty()) {
         return std::nullopt;
     }
@@ -788,7 +788,7 @@ std::string UploadProfilePicture(std::span<const u8> image, s64* avatar_version)
     if (version > 0) {
         // Forget the old picture: the next request for this version fetches the new one.
         std::lock_guard lock{avatar_mutex};
-        avatar_cache.erase(Common::NextendoAccount::GetPid());
+        avatar_cache.erase(Common::OnlineAccount::GetPid());
     }
     if (avatar_version) {
         *avatar_version = version;
@@ -805,7 +805,7 @@ std::string RemoveProfilePicture() {
     const std::string error = Mutate("DELETE", "/api/avatar", {});
     if (error.empty()) {
         std::lock_guard lock{avatar_mutex};
-        avatar_cache.erase(Common::NextendoAccount::GetPid());
+        avatar_cache.erase(Common::OnlineAccount::GetPid());
     }
     return error;
 }
@@ -866,7 +866,7 @@ void FillAvatars(std::vector<Friend>& people) {
 FriendList GetFriends() {
     FriendList out;
 
-    const std::string token = Common::NextendoAccount::GetToken();
+    const std::string token = Common::OnlineAccount::GetToken();
     if (token.empty()) {
         out.error = NotSignedInMessage;
         return out;
@@ -952,7 +952,7 @@ PlayerCard LookupPlayer(const std::string& query) {
         out.error = "Enter a friend code or a username.";
         return out;
     }
-    const std::string token = Common::NextendoAccount::GetToken();
+    const std::string token = Common::OnlineAccount::GetToken();
     if (token.empty()) {
         out.error = NotSignedInMessage;
         return out;
@@ -1008,7 +1008,7 @@ std::string GetNameByPid(u64 pid) {
     if (pid == 0) {
         return {};
     }
-    if (pid == Common::NextendoAccount::GetPid()) {
+    if (pid == Common::OnlineAccount::GetPid()) {
         const Me me = GetMe();
         return me.ok ? me.username : std::string{};
     }
@@ -1069,7 +1069,7 @@ std::string GetAvatarByPid(u64 pid) {
 void PushPresence(s32 status, const std::string&, const std::string& title_id,
                   const std::string& game) {
     std::lock_guard lock{presence_mutex};
-    const std::string token = Common::NextendoAccount::GetToken();
+    const std::string token = Common::OnlineAccount::GetToken();
     if (token.empty()) {
         return;
     }
@@ -1253,4 +1253,4 @@ std::optional<s64> FetchServerTimeSkewSeconds() {
     return *server - host_s;
 }
 
-} // namespace WebService::NextendoApi
+} // namespace WebService::OnlineApi

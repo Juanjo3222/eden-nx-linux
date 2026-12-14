@@ -18,22 +18,22 @@ constexpr int NormalTimeoutMs = 6000;
 constexpr int InviteTimeoutMs = 30000;
 } // Anonymous namespace
 
-NextendoToast::NextendoToast(QWidget* parent) : QFrame(parent) {
-    setObjectName(QStringLiteral("NextendoToast"));
+OnlineToast::OnlineToast(QWidget* parent) : QFrame(parent) {
+    setObjectName(QStringLiteral("OnlineToast"));
     setFrameShape(QFrame::StyledPanel);
     setAttribute(Qt::WA_StyledBackground);
     // The same dark card and pill buttons as the Online window and the website.
     setStyleSheet(QStringLiteral(
-        "#NextendoToast { background: #17171f; border: 1px solid #33334a; border-radius: 14px; }"
-        " #NextendoToast QLabel { color: #f3f3f7; background: transparent; border: none; }"
-        " #NextendoToast QLabel#ToastDetail { color: #a9a9b8; }"
-        " #NextendoToast QPushButton { min-height: 30px; padding: 0 14px; border-radius: 15px;"
+        "#OnlineToast { background: #17171f; border: 1px solid #33334a; border-radius: 14px; }"
+        " #OnlineToast QLabel { color: #f3f3f7; background: transparent; border: none; }"
+        " #OnlineToast QLabel#ToastDetail { color: #a9a9b8; }"
+        " #OnlineToast QPushButton { min-height: 30px; padding: 0 14px; border-radius: 15px;"
         " font-weight: 600; background: transparent; color: #f3f3f7;"
         " border: 1px solid #33334a; }"
-        " #NextendoToast QPushButton:hover { background: #14141c; border-color: #74748a; }"
-        " #NextendoToast QPushButton#ToastAccept { background: #f3f3f7; color: #0b0b10;"
+        " #OnlineToast QPushButton:hover { background: #14141c; border-color: #74748a; }"
+        " #OnlineToast QPushButton#ToastAccept { background: #f3f3f7; color: #0b0b10;"
         " border: none; }"
-        " #NextendoToast QPushButton#ToastAccept:hover { background: #d9d9e3; }"));
+        " #OnlineToast QPushButton#ToastAccept:hover { background: #d9d9e3; }"));
     setFixedWidth(ToastWidth);
     setCursor(Qt::PointingHandCursor);
 
@@ -84,37 +84,37 @@ NextendoToast::NextendoToast(QWidget* parent) : QFrame(parent) {
     });
 
     hide_timer.setSingleShot(true);
-    connect(&hide_timer, &QTimer::timeout, this, &NextendoToast::Finish);
+    connect(&hide_timer, &QTimer::timeout, this, &OnlineToast::Finish);
 
     parent->installEventFilter(this);
     hide();
 }
 
-NextendoToast::~NextendoToast() = default;
+OnlineToast::~OnlineToast() = default;
 
-void NextendoToast::Show(const QString& title, const QString& detail, Kind kind,
+void OnlineToast::Show(const QString& title, const QString& detail, Kind kind,
                          const QPixmap& avatar) {
     // Status messages (sign-in result, cloud save...) are always shown.
-    if (kind != Kind::Info && !UISettings::values.nextendo_notifications_enabled.GetValue()) {
+    if (kind != Kind::Info && !UISettings::values.online_notifications_enabled.GetValue()) {
         return;
     }
     Enqueue({title, detail, kind, {}, avatar});
 }
 
-void NextendoToast::ShowInvite(const QString& sender, const QString& detail,
+void OnlineToast::ShowInvite(const QString& sender, const QString& detail,
                                const QString& invite_id) {
     // Invites are actionable, so they are shown even with notifications turned off.
     Enqueue({sender, detail, Kind::GameInvite, invite_id, {}});
 }
 
-void NextendoToast::Enqueue(Entry entry) {
+void OnlineToast::Enqueue(Entry entry) {
     queue.push_back(std::move(entry));
     if (!showing) {
         ShowNext();
     }
 }
 
-void NextendoToast::ShowNext() {
+void OnlineToast::ShowNext() {
     if (queue.empty()) {
         showing = false;
         hide();
@@ -140,18 +140,18 @@ void NextendoToast::ShowNext() {
     hide_timer.start(is_invite ? InviteTimeoutMs : NormalTimeoutMs);
 }
 
-void NextendoToast::Finish() {
+void OnlineToast::Finish() {
     hide_timer.stop();
     ShowNext();
 }
 
-void NextendoToast::Reposition() {
+void OnlineToast::Reposition() {
     if (auto* p = parentWidget()) {
         move(p->width() - width() - Margin, Margin + 24);
     }
 }
 
-void NextendoToast::mousePressEvent(QMouseEvent* event) {
+void OnlineToast::mousePressEvent(QMouseEvent* event) {
     if (event->button() == Qt::LeftButton && current.kind != Kind::GameInvite) {
         const Kind kind = current.kind;
         Finish();
@@ -161,7 +161,7 @@ void NextendoToast::mousePressEvent(QMouseEvent* event) {
     QFrame::mousePressEvent(event);
 }
 
-bool NextendoToast::eventFilter(QObject* watched, QEvent* event) {
+bool OnlineToast::eventFilter(QObject* watched, QEvent* event) {
     if (watched == parentWidget() && event->type() == QEvent::Resize && isVisible()) {
         Reposition();
     }

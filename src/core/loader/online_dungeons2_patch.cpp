@@ -10,7 +10,7 @@
 #include "core/file_sys/vfs/vfs_vector.h"
 #include "core/loader/online_dungeons2_patch.h"
 
-namespace Loader::NextendoDungeons2Patch {
+namespace Loader::OnlineDungeons2Patch {
 
 namespace {
 
@@ -19,7 +19,7 @@ constexpr std::string_view kBuildId = "C6B32F4D3D4243FF190B082B4F6AEA18"; // 1.1
 
 // Listen-host patch (IPS32): the party leader's game hosts the online session itself, with the
 // dedicated-server work the Switch build compiles out (hero loads, quest replication, owning-client
-// messages) enabled for listen worlds only. The host also pings the Nextendo relay from its game
+// messages) enabled for listen worlds only. The host also pings the Online relay from its game
 // port every 90 frames, so players on other networks can reach it through the relay.
 // Ported from the 1.1.1.0 patch: same records, with branches, calls and data pages re-encoded for
 // where 1.1.3.0 moved them (the caves keep their layout after .text, now at 0x738ba40).
@@ -215,11 +215,11 @@ std::vector<u8> ApplyIfMatch(u64 title_id, const std::array<u8, 0x20>& build_id,
         std::vector<u8>(kHostPatch.begin(), kHostPatch.end()), "dungeons2_host.ips32");
     const auto patched = FileSys::PatchIPS(in_file, patch);
     if (patched == nullptr) {
-        LOG_ERROR(Loader, "[Nextendo] Dungeons II: built-in host patch failed to apply");
+        LOG_ERROR(Loader, "[Online] Dungeons II: built-in host patch failed to apply");
         return nso;
     }
-    LOG_INFO(Loader, "[Nextendo] Dungeons II: built-in host patch applied");
+    LOG_INFO(Loader, "[Online] Dungeons II: built-in host patch applied");
     return patched->ReadAllBytes();
 }
 
-} // namespace Loader::NextendoDungeons2Patch
+} // namespace Loader::OnlineDungeons2Patch

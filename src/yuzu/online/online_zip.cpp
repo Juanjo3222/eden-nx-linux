@@ -13,7 +13,7 @@
 
 #include "yuzu/online/online_zip.h"
 
-namespace Nextendo::Zip {
+namespace Online::Zip {
 
 namespace {
 
@@ -167,4 +167,4 @@ std::vector<unsigned char> Create(
     return std::vector<unsigned char>(raw.begin(), raw.end());
 }
 
-} // namespace Nextendo::Zip
+} // namespace Online::Zip

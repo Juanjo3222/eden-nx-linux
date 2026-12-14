@@ -195,7 +195,7 @@ void ClearParkedUdpSockets() {
     g_parked_udp_sockets.clear();
 }
 
-// [Nextendo] A connected TCP socket's peer can still have a legitimate, already-in-flight
+// [Online] A connected TCP socket's peer can still have a legitimate, already-in-flight
 // reply on the wire at the exact moment the guest calls Close() -- confirmed live via packet
 // capture on Splatoon 3's NPLN/gRPC traffic: the guest sends its request, immediately calls
 // shutdown(SD_BOTH) then Close() (a few ms apart), and ~90-100ms later the real server's
@@ -468,7 +468,7 @@ void BSD::Socket(HLERequestContext& ctx) {
     u32 effective_type = type;
     u32 effective_protocol = protocol;
     if (protocol == static_cast<u32>(Protocol::IP) &&
-        NextendoUch::IsUdpSelector(system.GetApplicationProcessProgramID(), type)) {
+        OnlineUch::IsUdpSelector(system.GetApplicationProcessProgramID(), type)) {
         effective_type = static_cast<u32>(Type::DGRAM);
         effective_protocol = static_cast<u32>(Protocol::UDP);
     }
@@ -600,7 +600,7 @@ void BSD::Poll(HLERequestContext& ctx) {
     const s32 nfds = rp.Pop<s32>();
     const s32 timeout = rp.Pop<s32>();
 
-    // [Nextendo] See sockets.h's deferred_poll_snapshots declaration comment: if this ctx was
+    // [Online] See sockets.h's deferred_poll_snapshots declaration comment: if this ctx was
     // already deferred once, reuse the pollfd bytes captured back then instead of re-reading
     // live guest memory now, which another IPC call could have reused in the meantime.
     std::vector<u8> read_buffer;
@@ -621,19 +621,19 @@ void BSD::Poll(HLERequestContext& ctx) {
         read_buffer.assign(live_buffer.begin(), live_buffer.end());
     }
 
-    // [Nextendo] See sockets.h's SetBsdDeferralEvent declaration comment. Covers any nonzero
-    // timeout (matching Ryujinx-Nextendo's own `timeout != 0` condition), not just an infinite
+    // [Online] See sockets.h's SetBsdDeferralEvent declaration comment. Covers any nonzero
+    // timeout (matching Ryujinx-Online's own `timeout != 0` condition), not just an infinite
     // one -- a bounded wait's own deadline is tracked in DeferredPollState and enforced below on
     // each re-check, so deferring it can't silently turn it into an unbounded wait. Also requires
     // an eventfd in the set and a deferral event to wait on; an ordinary title's poll (no eventfd,
     // e.g. Splatoon 2/MK8/SSBU) is untouched and still blocks exactly as before, matching
-    // Ryujinx-Nextendo's own NEX-vs-gRPC split for this same failure.
+    // Ryujinx-Online's own NEX-vs-gRPC split for this same failure.
     if (timeout != 0 && GetBsdDeferralEvent() != nullptr &&
         PollSetIncludesEventFd(read_buffer, nfds)) {
         std::vector<u8> write_buffer(ctx.GetWriteBufferSize());
         auto [ret, bsd_errno] = PollImpl(write_buffer, read_buffer, nfds, /*timeout=*/0);
 
-        // [Nextendo] Deadline expired while nothing became ready -- report ETIMEDOUT instead of
+        // [Online] Deadline expired while nothing became ready -- report ETIMEDOUT instead of
         // deferring again, exactly like a real bounded poll() would once its time is up.
         if (ret == 0 && bsd_errno == Errno::SUCCESS && existing_deadline &&
             std::chrono::steady_clock::now() >= *existing_deadline) {
@@ -682,7 +682,7 @@ void BSD::Poll(HLERequestContext& ctx) {
         return;
     }
 
-    // [Nextendo] Not taking the deferred path this call -- make sure no stale snapshot lingers
+    // [Online] Not taking the deferred path this call -- make sure no stale snapshot lingers
     // under this ctx pointer (defensive: guards against an HLERequestContext address ever being
     // reused for a genuinely different, later request).
     if (had_snapshot) {
@@ -836,7 +836,7 @@ void BSD::Shutdown(HLERequestContext& ctx) {
 
     LOG_DEBUG(Service, "called. fd={} how={}", fd, how);
 
-    // [Nextendo][DIAG] Real guest call stack at the exact moment Shutdown() is called, for the
+    // [Online][DIAG] Real guest call stack at the exact moment Shutdown() is called, for the
     // socket that had its first ClientHello sent (sni_injected) -- to see which guest code
     // actually makes this decision, directly, instead of inferring it from timing/absence of
     // other activity.
@@ -846,7 +846,7 @@ void BSD::Shutdown(HLERequestContext& ctx) {
         for (const auto& entry : backtrace) {
             trace_str += fmt::format("\n    {}+0x{:x} ({})", entry.module, entry.offset, entry.name);
         }
-        LOG_INFO(Service, "[Nextendo][DIAG] Shutdown fd={} how={} guest backtrace:{}", fd, how,
+        LOG_INFO(Service, "[Online][DIAG] Shutdown fd={} how={} guest backtrace:{}", fd, how,
                  trace_str);
     }
 
@@ -935,7 +935,7 @@ void BSD::Read(HLERequestContext& ctx) {
 
     LOG_DEBUG(Service, "called. fd={} len={}", fd, ctx.GetWriteBufferSize());
 
-    // [Nextendo] Real eventfd_read() drains one coalesced counter. This backing socket queues
+    // [Online] Real eventfd_read() drains one coalesced counter. This backing socket queues
     // each Write() as its own datagram instead, so a single Read() only pops one of several
     // pending signals, leaving the fd spuriously still-readable. Drain and sum them all here to
     // match real eventfd semantics.
@@ -944,7 +944,7 @@ void BSD::Read(HLERequestContext& ctx) {
         s32 drained = 0;
         Errno last_errno = Errno::SUCCESS;
         for (int i = 0; i < 1024; ++i) {
-            // [Nextendo] Only the FIRST read may legitimately block -- a guest that calls Read()
+            // [Online] Only the FIRST read may legitimately block -- a guest that calls Read()
             // without polling first is entitled to wait for at least one value, matching real
             // eventfd_read() semantics. Every read after that is purely this loop's own
             // speculative "is there already more queued" check: RecvImpl(fd, 0, ...) doesn't
@@ -983,7 +983,7 @@ void BSD::Read(HLERequestContext& ctx) {
             std::vector<u8> message(sizeof(u64));
             std::memcpy(message.data(), &total, sizeof(total));
             ctx.WriteBuffer(message);
-            LOG_DEBUG(Service, "[Nextendo] eventfd fd={} Read coalesced {} pending write(s) into {}",
+            LOG_DEBUG(Service, "[Online] eventfd fd={} Read coalesced {} pending write(s) into {}",
                      fd, drained, total);
             rb.Push(ResultSuccess);
             rb.Push<s32>(sizeof(u64));
@@ -1114,7 +1114,7 @@ void BSD::EventFd(HLERequestContext& ctx) {
             std::span<const u8>{reinterpret_cast<const u8*>(&seed), sizeof(seed)}, 0);
     }
 
-    LOG_INFO(Service, "[Nextendo] New eventfd fd={} initval={}", fd, initval);
+    LOG_INFO(Service, "[Online] New eventfd fd={} initval={}", fd, initval);
 
     IPC::ResponseBuilder rb{ctx, 4};
     rb.Push(ResultSuccess);
@@ -1124,7 +1124,7 @@ void BSD::EventFd(HLERequestContext& ctx) {
 
 namespace {
 
-// [Nextendo] Socket operations currently running on the bsd server's host threads, shared by the
+// [Online] Socket operations currently running on the bsd server's host threads, shared by the
 // bsd:s and bsd:u instances (they run on the same threads). When all of them are busy, every other
 // socket call of the title waits in line, which is how an online match stalls on the emulator's
 // side; log that moment so a disconnect report can be matched against it.
@@ -1152,7 +1152,7 @@ public:
         for (const auto& [thread_id, name] : g_busy_bsd_ops) {
             ops.emplace_back(name);
         }
-        LOG_WARNING(Service, "[Nextendo] All {} socket threads busy ({}): other socket calls wait",
+        LOG_WARNING(Service, "[Online] All {} socket threads busy ({}): other socket calls wait",
                     busy, fmt::join(ops, ", "));
     }
 
@@ -1243,7 +1243,7 @@ std::pair<s32, Errno> BSD::SocketImpl(Domain domain, Type type, Protocol protoco
         return {-1, Errno::NOTCONN};
     }
 
-    // [Nextendo] Only for real host sockets (not the LDN room proxy).
+    // [Online] Only for real host sockets (not the LDN room proxy).
     if (is_host_socket) {
         if (type == Type::DGRAM) {
             // Guest P2P (Pia) traffic can arrive as a burst of several large datagrams within
@@ -1383,11 +1383,11 @@ std::pair<s32, Errno> BSD::PollImpl(std::vector<u8>& write_buffer, std::span<con
         return {-1, Errno::INVAL};
     }
 
-    // [Nextendo] A dead/invalid fd used to fail the WHOLE poll call (return {0, SUCCESS}
+    // [Online] A dead/invalid fd used to fail the WHOLE poll call (return {0, SUCCESS}
     // immediately, discarding every other entry's real state) the instant it was found, even
     // when other fds in the same set -- the eventfd gRPC polls alongside its socket, say -- were
     // genuinely ready. Real poll() reports POLLNVAL on just THAT entry's line and still evaluates
-    // the rest. Matches Ryujinx-Nextendo's own fix for this exact bug (ServerBase.cs's
+    // the rest. Matches Ryujinx-Online's own fix for this exact bug (ServerBase.cs's
     // IClient.Poll dead-descriptor handling).
     std::vector<bool> is_valid(fds.size(), true);
     bool any_invalid = false;
@@ -1422,9 +1422,9 @@ std::pair<s32, Errno> BSD::PollImpl(std::vector<u8>& write_buffer, std::span<con
         entry.socket = file_descriptors[fds[i].fd]->socket.get();
         entry.events = Translate(fds[i].events);
         entry.revents = Network::PollEvents{};
-        // [Nextendo] gRPC polls its wakeup eventfd with a zero event mask (valid POSIX: normally
+        // [Online] gRPC polls its wakeup eventfd with a zero event mask (valid POSIX: normally
         // means "only tell me about errors"), but expects readability to be reported anyway once
-        // it writes that eventfd. Matches Ryujinx-Nextendo's EventFileDescriptorPollManager fix
+        // it writes that eventfd. Matches Ryujinx-Online's EventFileDescriptorPollManager fix
         // for the same grpc behavior -- without it this poll never reports ready and grpc's
         // wakeup loop stalls.
         if (entry.events == Network::PollEvents{} && file_descriptors[fds[i].fd]->is_eventfd) {
@@ -1652,7 +1652,7 @@ std::pair<s32, Errno> BSD::AcceptImpl(s32 fd, std::vector<u8>& write_buffer) {
 }
 
 namespace {
-// [Nextendo] A guest IPv4 sockaddr is 16 bytes on the wire (Eden's SockAddrIn struct is padded to
+// [Online] A guest IPv4 sockaddr is 16 bytes on the wire (Eden's SockAddrIn struct is padded to
 // 0x100, so sizeof() can't be used for this check). A 28-byte buffer with family AF_INET6 is a
 // real sockaddr_in6 -- IPv6 sockets aren't supported, and misreading it as IPv4 used to corrupt
 // every field read below it. Titles that try IPv6 first and fall back to IPv4 on failure
@@ -1683,7 +1683,7 @@ Errno BSD::BindImpl(s32 fd, std::span<const u8> addr) {
         auto [parked, queued] = TakeParkedUdpSocket(addr_in.portno);
         if (parked) {
             LOG_INFO(Service,
-                     "[Nextendo] Reusing parked UDP socket for port {} ({} buffered datagram(s))",
+                     "[Online] Reusing parked UDP socket for port {} ({} buffered datagram(s))",
                      addr_in.portno, queued.size());
             // Close the displaced socket, or every adopt leaks a host descriptor.
             if (descriptor.socket) {
@@ -1719,10 +1719,10 @@ bool IsPokemonGamesyncTitle(u64 program_id) {
     return program_id == 0x01008F6008C5E000ULL || program_id == 0x0100A3D008C5C000ULL;
 }
 
-// Scarlet/Violet's Gamesync listener; NEXTENDO_VIOLET_GAMESYNC_PORT overrides it, "0" disables.
+// Scarlet/Violet's Gamesync listener; ONLINE_VIOLET_GAMESYNC_PORT overrides it, "0" disables.
 u16 PokemonGamesyncDestinationPort() {
     constexpr u16 kDedicatedPort = 8463;
-    const char* configured = std::getenv("NEXTENDO_VIOLET_GAMESYNC_PORT");
+    const char* configured = std::getenv("ONLINE_VIOLET_GAMESYNC_PORT");
     if (configured == nullptr || *configured == '\0') {
         return kDedicatedPort;
     }
@@ -1739,7 +1739,7 @@ Errno BSD::ConnectImpl(s32 fd, std::span<const u8> addr) {
     if (!IsFileDescriptorValid(fd)) {
         return Errno::BADF;
     }
-    // [Nextendo] See BindImpl: an IPv6 sockaddr needs the same clean rejection rather than a
+    // [Online] See BindImpl: an IPv6 sockaddr needs the same clean rejection rather than a
     // misparsed connect target.
     if (!IsGuestIPv4SockAddr(addr)) {
         LOG_WARNING(Service,
@@ -1750,17 +1750,17 @@ Errno BSD::ConnectImpl(s32 fd, std::span<const u8> addr) {
     auto addr_in = GetValue<SockAddrIn>(addr);
     auto translated_addr = Translate(addr_in);
 
-    // [Nextendo] Splatoon 3's gRPC stack loses the resolved address in its own connection
+    // [Online] Splatoon 3's gRPC stack loses the resolved address in its own connection
     // plumbing and calls connect() with a zeroed IP, keeping only the port it originally
     // resolved for. Recover it from what GetAddrInfoRequestImpl recorded for that exact
-    // port. Only ever populated for a Nextendo-redirected hostname's own port, so this can't
+    // port. Only ever populated for a Online-redirected hostname's own port, so this can't
     // misfire on a P2P socket targeting another console's port -- that port was never part of
     // a redirect, so the lookup below returns nothing and the address is left untouched.
     static constexpr std::array<u8, 4> zero_addr{0, 0, 0, 0};
     if (addr_in.ip == zero_addr && translated_addr.portno != 0) {
         if (const auto recovered = GetLastIpForPort(translated_addr.portno)) {
             LOG_INFO(Service,
-                     "[Nextendo] Connect fd={} address was lost (zeroed), recovered {} for "
+                     "[Online] Connect fd={} address was lost (zeroed), recovered {} for "
                      "port {} from an earlier redirected resolution",
                      fd, Network::IPv4AddressToRedactedString(*recovered),
                      translated_addr.portno);
@@ -1774,13 +1774,13 @@ Errno BSD::ConnectImpl(s32 fd, std::span<const u8> addr) {
     if (file_descriptors[fd]->type == Network::Type::STREAM &&
         translated_addr.portno == kPokemonGamesyncPort &&
         IsPokemonGamesyncTitle(system.GetApplicationProcessProgramID())) {
-        if (const auto server = GetNextendoServerAddress()) {
+        if (const auto server = GetOnlineServerAddress()) {
             if (translated_addr.ip == zero_addr) {
                 translated_addr.ip = *server;
             }
             const u16 port = PokemonGamesyncDestinationPort();
             if (port != 0 && translated_addr.ip == *server) {
-                LOG_INFO(Service, "[Nextendo] Scarlet/Violet Gamesync fd={} routed to port {}", fd,
+                LOG_INFO(Service, "[Online] Scarlet/Violet Gamesync fd={} routed to port {}", fd,
                          port);
                 translated_addr.portno = port;
             }
@@ -1795,14 +1795,14 @@ Errno BSD::ConnectImpl(s32 fd, std::span<const u8> addr) {
         file_descriptors[fd]->connected = true;
     }
     if (result == Errno::ISCONN) {
-        // [Nextendo] A guest polling its non-blocking connect() by calling connect() again waits
+        // [Online] A guest polling its non-blocking connect() by calling connect() again waits
         // for EISCONN (Eden used to turn this into SUCCESS).
         LOG_DEBUG(Service, "Connect fd={} already connected", fd);
     } else if (result != Errno::SUCCESS) {
         LOG_ERROR(Service, "Connect fd={} failed with errno={}", fd, static_cast<int>(result));
     } else {
         LOG_INFO(Service, "Connect fd={} succeeded", fd);
-        // [Nextendo][DIAG] See connect_success_time's declaration comment in bsd.h.
+        // [Online][DIAG] See connect_success_time's declaration comment in bsd.h.
         file_descriptors[fd]->connect_success_time = std::chrono::steady_clock::now();
     }
     return result;
@@ -1880,7 +1880,7 @@ Errno BSD::GetSockOptImpl(s32 fd, u32 level, OptName optname, std::vector<u8>& o
         return Errno::BADF;
     }
 
-    // [Nextendo] IPPROTO_TCP / TCP_NODELAY. A portable networking stack (Splatoon 3's
+    // [Online] IPPROTO_TCP / TCP_NODELAY. A portable networking stack (Splatoon 3's
     // gRPC/NintendoSDK_NPLN stack does this) commonly disables Nagle's algorithm on connect
     // and reads it back to confirm before trusting the socket -- failing that check made the
     // game abandon an otherwise-fine socket, retrying the whole connection sequence from
@@ -1899,8 +1899,8 @@ Errno BSD::GetSockOptImpl(s32 fd, u32 level, OptName optname, std::vector<u8>& o
     }
 
     if (level != static_cast<u32>(SocketLevel::SOCKET)) {
-        // [Nextendo] SetSockOptImpl already tolerates any level it doesn't specifically implement
-        // (returns SUCCESS, matching Ryujinx-Nextendo's own generic tolerant fallback) -- this must
+        // [Online] SetSockOptImpl already tolerates any level it doesn't specifically implement
+        // (returns SUCCESS, matching Ryujinx-Online's own generic tolerant fallback) -- this must
         // do the same, or a title that sets an option at some other level (e.g. IPPROTO_IPV6 on a
         // dual-stack socket) and reads it straight back to confirm sees a set-ok/get-fails
         // mismatch. Echo back zeroed bytes of the requested size rather than failing outright.
@@ -1911,7 +1911,7 @@ Errno BSD::GetSockOptImpl(s32 fd, u32 level, OptName optname, std::vector<u8>& o
 
     Network::SocketBase* const socket = file_descriptors[fd]->socket.get();
 
-    // [Nextendo] See GetReuseAddr's declaration comment in internal_network/sockets.h --
+    // [Online] See GetReuseAddr's declaration comment in internal_network/sockets.h --
     // REUSEADDR/KEEPALIVE/BROADCAST used to have a setter but no matching getter, so a title
     // that verifies one of these right after setting it (Splatoon 3's gRPC/NintendoSDK_NPLN
     // stack does) abandoned an otherwise-fine socket.
@@ -1927,8 +1927,8 @@ Errno BSD::GetSockOptImpl(s32 fd, u32 level, OptName optname, std::vector<u8>& o
         return Translate(getsockopt_err);
     };
 
-    // [Nextendo] optname=0x80000001 is never actually applied to the real socket (see
-    // SetSockOptImpl) -- echo back whatever bytes were "set", matching Ryujinx-Nextendo's
+    // [Online] optname=0x80000001 is never actually applied to the real socket (see
+    // SetSockOptImpl) -- echo back whatever bytes were "set", matching Ryujinx-Online's
     // _feignedSockOpts behavior, instead of querying the real (untouched) socket's linger state.
     if (static_cast<u32>(optname) == 0x80000001) {
         const auto& descriptor = *file_descriptors[fd];
@@ -1941,7 +1941,7 @@ Errno BSD::GetSockOptImpl(s32 fd, u32 level, OptName optname, std::vector<u8>& o
         return Errno::SUCCESS;
     }
 
-    // [Nextendo] SO_LINGER. A title that sets this and reads it back to confirm it took
+    // [Online] SO_LINGER. A title that sets this and reads it back to confirm it took
     // previously failed, same failure class as the TCP_NODELAY/REUSEADDR gaps above.
     if (optname == OptName::LINGER) {
         auto [onoff, linger, getsockopt_err] = socket->GetLinger();
@@ -2000,7 +2000,7 @@ Errno BSD::SetSockOptImpl(s32 fd, u32 level, OptName optname, std::span<const u8
         return Errno::BADF;
     }
 
-    // [Nextendo] IPPROTO_TCP / TCP_NODELAY -- see the matching comment in GetSockOptImpl.
+    // [Online] IPPROTO_TCP / TCP_NODELAY -- see the matching comment in GetSockOptImpl.
     if (level == 6 && static_cast<u32>(optname) == 1) {
         if (optval.size() != sizeof(u32)) {
             LOG_WARNING(Service, "TCP_NODELAY optval size mismatch: expected {}, got {}",
@@ -2019,9 +2019,9 @@ Errno BSD::SetSockOptImpl(s32 fd, u32 level, OptName optname, std::span<const u8
     FileDescriptor& descriptor = *file_descriptors[fd];
     Network::SocketBase* const socket = descriptor.socket.get();
 
-    // [Nextendo] optname=0x80000001 (undocumented in public libnx headers) is Splatoon 3's
+    // [Online] optname=0x80000001 (undocumented in public libnx headers) is Splatoon 3's
     // NPLN/gRPC stack's own vendor-private setsockopt, called once right after every connect
-    // with an 8-byte payload. Ryujinx-Nextendo's working reference implementation remembers the
+    // with an 8-byte payload. Ryujinx-Online's working reference implementation remembers the
     // bytes for getsockopt to echo back but never applies them to the real socket. Match that:
     // stash the bytes so GetSockOptImpl can echo them back, never touch the real linger state.
     if (static_cast<u32>(optname) == 0x80000001) {
@@ -2038,7 +2038,7 @@ Errno BSD::SetSockOptImpl(s32 fd, u32 level, OptName optname, std::span<const u8
         return Translate(socket->SetLinger(linger.onoff != 0, linger.linger));
     }
 
-    // [Nextendo] Route unrecognized optnames to a graceful stub regardless of payload size;
+    // [Online] Route unrecognized optnames to a graceful stub regardless of payload size;
     // only the options this function actually implements still require their 4-byte u32
     // payload. Splatoon 3's gRPC stack calls setsockopt with an 8-byte payload for an option
     // outside the known SO_* numbering on every single connection.
@@ -2099,7 +2099,7 @@ Errno BSD::ShutdownImpl(s32 fd, s32 how) {
         return Errno::BADF;
     }
 
-    // [Nextendo][DIAG] How long did this connection actually live before the guest gave up on
+    // [Online][DIAG] How long did this connection actually live before the guest gave up on
     // it? Logged unconditionally (not gated on sni_injected/deadline-watch) so it's visible on
     // whichever fd actually calls Shutdown, checking for a correlation with a round-number
     // wall-clock deadline (grpc-core's deadline_filter is wall-clock-based).
@@ -2108,7 +2108,7 @@ Errno BSD::ShutdownImpl(s32 fd, s32 how) {
                                      std::chrono::steady_clock::now() - *t0)
                                      .count();
         LOG_INFO(Service,
-                 "[Nextendo][DIAG] Shutdown fd={} how={} -- {}ms since Connect() succeeded on "
+                 "[Online][DIAG] Shutdown fd={} how={} -- {}ms since Connect() succeeded on "
                  "this fd",
                  fd, how, elapsed_ms);
     }
@@ -2137,7 +2137,7 @@ std::pair<s32, Errno> BSD::RecvImpl(s32 fd, u32 flags, std::vector<u8>& message)
 
     auto [ret, bsd_errno] = Translate(descriptor.socket->Recv(flags, message));
 
-    // [Nextendo] awaiting_reply is meant as a one-shot grace period for the *next* would-block
+    // [Online] awaiting_reply is meant as a one-shot grace period for the *next* would-block
     // recv() right after a send -- but it was only ever consumed in the AGAIN branch below. If
     // that next recv() instead succeeds immediately (the common case: a whole TLS flight already
     // sitting in the kernel buffer, e.g. ServerHello+Certificate+ServerKeyExchange+ServerHelloDone
@@ -2145,7 +2145,7 @@ std::pair<s32, Errno> BSD::RecvImpl(s32 fd, u32 flags, std::vector<u8>& message)
     // *after* that -- a routine "anything else?" follow-up call with genuinely nothing pending --
     // forcing an unrelated, fully wasted 250ms block on a thread the guest's own gRPC deadline is
     // timing against. Measured directly: this exact leak burned 250ms of a 731ms connect-to-
-    // shutdown budget on one connection, right where a working capture (Ryujinx-Nextendo, same
+    // shutdown budget on one connection, right where a working capture (Ryujinx-Online, same
     // server, same handshake) completes the whole sequence in ~350ms. A successful recv already
     // means the wait condition this flag exists for has been satisfied -- clear it here so it
     // can't leak into an unrelated later call.
@@ -2153,18 +2153,18 @@ std::pair<s32, Errno> BSD::RecvImpl(s32 fd, u32 flags, std::vector<u8>& message)
         descriptor.awaiting_reply = false;
     }
 
-    // [Nextendo] Splatoon 3's gRPC stack sends its TLS ClientKeyExchange/ChangeCipherSpec/
+    // [Online] Splatoon 3's gRPC stack sends its TLS ClientKeyExchange/ChangeCipherSpec/
     // Finished flight, does exactly ONE opportunistic non-blocking recv() a fraction of a
     // millisecond later, and -- finding nothing, since no real network reply can possibly
     // exist yet -- immediately abandons the connection and restarts the whole handshake from
-    // scratch. Confirmed against the real Nextendo server directly (a plain TLS client gets a
+    // scratch. Confirmed against the real Online server directly (a plain TLS client gets a
     // full handshake, ChangeCipherSpec+Finished included, in ~200ms round trip): the server is
-    // never given a chance to answer before the game gives up. Ryujinx-Nextendo hit the same
+    // never given a chance to answer before the game gives up. Ryujinx-Online hit the same
     // shape of bug for this exact gRPC connection at the poll layer (IClient.cs's eventfd/socket
     // accumulation and drain fixes) and resolved it by making the host side deterministic
     // instead of racing the guest's own overly-eager give-up logic -- same principle as this
     // socket's Connect() fix. Mirror that here: only for a socket that had its SNI substituted
-    // (i.e. only ever an actual Nextendo redirect, never an unrelated title's own socket), give
+    // (i.e. only ever an actual Online redirect, never an unrelated title's own socket), give
     // a would-block recv() one bounded blocking wait for real data before honoring it, so the
     // server's already-in-flight reply has an actual chance to arrive first.
     //
@@ -2175,8 +2175,8 @@ std::pair<s32, Errno> BSD::RecvImpl(s32 fd, u32 flags, std::vector<u8>& message)
             .events = Network::PollEvents::In,
             .revents = Network::PollEvents{},
         }};
-        // [Nextendo] Was 800ms; a real reply here measures ~200ms round trip (see this block's
-        // opening comment), and a working Ryujinx-Nextendo capture completes its entire
+        // [Online] Was 800ms; a real reply here measures ~200ms round trip (see this block's
+        // opening comment), and a working Ryujinx-Online capture completes its entire
         // handshake-to-first-real-request sequence in well under 350ms total. Splatoon 3's gRPC
         // call carries its own deadline (embedded grpc-core deadline_filter.cc) computed from
         // wall-clock time since the call started -- every millisecond this wait burns without a
@@ -2194,7 +2194,7 @@ std::pair<s32, Errno> BSD::RecvImpl(s32 fd, u32 flags, std::vector<u8>& message)
             std::tie(ret, bsd_errno) = Translate(descriptor.socket->Recv(flags, message));
         }
         LOG_INFO(Service,
-                 "[Nextendo][DIAG] Recv fd={} grace-wait took {}ms poll_ret={} -> ret={} errno={}",
+                 "[Online][DIAG] Recv fd={} grace-wait took {}ms poll_ret={} -> ret={} errno={}",
                  fd, wait_ms, poll_ret, ret, static_cast<int>(bsd_errno));
     }
 
@@ -2299,7 +2299,7 @@ std::pair<s32, Errno> BSD::RecvFromImpl(s32 fd, u32 flags, std::vector<u8>& mess
             // nncs reply is 4x u32 BE: [type][ext port][ext ip][server ip]. Remember the ext
             // ip so online_nat_rewrite.cpp can fix up ReplaceURL's stale station address.
             if (ret == 16 && (addr_in.portno == 10025 || addr_in.portno == 10125)) {
-                Common::NextendoNat::SetObservedExternalIp(
+                Common::OnlineNat::SetObservedExternalIp(
                     {message[8], message[9], message[10], message[11]});
             }
         }
@@ -2316,8 +2316,8 @@ std::pair<s32, Errno> BSD::SendImpl(s32 fd, u32 flags, std::span<const u8> messa
 
     std::span<const u8> send_buf = message;
     std::vector<u8> injected_buf;
-    // [Nextendo] First ClientHello only; a later handshake record must not be rewritten
-    // mid-stream. Restores the SNI of a redirected Nextendo host (see GetLastHostForIp).
+    // [Online] First ClientHello only; a later handshake record must not be rewritten
+    // mid-stream. Restores the SNI of a redirected Online host (see GetLastHostForIp).
     if (!descriptor.sni_injected && message.size() > 5 && message[0] == 0x16 &&
         message[5] == 0x01) {
         descriptor.sni_injected = true;
@@ -2327,7 +2327,7 @@ std::pair<s32, Errno> BSD::SendImpl(s32 fd, u32 flags, std::span<const u8> messa
             const std::string host = GetLastHostForIp(ip_str);
             if (!host.empty() && TryInjectTlsSni(message, host, injected_buf)) {
                 LOG_INFO(Service,
-                         "[Nextendo] Injected SNI extension '{}' into TLS ClientHello for BSD "
+                         "[Online] Injected SNI extension '{}' into TLS ClientHello for BSD "
                          "socket fd={}",
                          host, fd);
                 send_buf = injected_buf;
@@ -2343,7 +2343,7 @@ std::pair<s32, Errno> BSD::SendImpl(s32 fd, u32 flags, std::span<const u8> messa
         descriptor.awaiting_reply = true;
     }
     if (err == Network::Errno::SUCCESS && descriptor.is_eventfd) {
-        // [Nextendo] Wake any Poll() this game deferred waiting on this eventfd. See
+        // [Online] Wake any Poll() this game deferred waiting on this eventfd. See
         // sockets.h's SetBsdDeferralEvent declaration comment.
         if (Kernel::KEvent* deferral_event = GetBsdDeferralEvent()) {
             deferral_event->Signal();
@@ -2387,21 +2387,21 @@ std::pair<s32, Errno> BSD::SendToImpl(s32 fd, u32 flags, std::span<const u8> mes
     // Ultimate Chicken Horse: the NXU1 admission frame goes out first, from this same gameplay socket,
     // in front of the game's own connect request to the relay.
     if (!descriptor.is_connection_based && p_addr_in) {
-        std::array<u8, NextendoUch::FrameSize> frame{};
-        switch (NextendoUch::Bootstrap(system.GetApplicationProcessProgramID(), message,
+        std::array<u8, OnlineUch::FrameSize> frame{};
+        switch (OnlineUch::Bootstrap(system.GetApplicationProcessProgramID(), message,
                                        p_addr_in->ip, p_addr_in->portno, frame)) {
-        case NextendoUch::BootstrapResult::NotApplicable:
+        case OnlineUch::BootstrapResult::NotApplicable:
             break;
-        case NextendoUch::BootstrapResult::Refused:
+        case OnlineUch::BootstrapResult::Refused:
             return {-1, Errno::CONNREFUSED};
-        case NextendoUch::BootstrapResult::SendFrame: {
+        case OnlineUch::BootstrapResult::SendFrame: {
             const auto [sent, send_errno] =
                 file_descriptors[fd]->socket->SendTo(flags, std::span<const u8>(frame), p_addr_in);
             frame.fill(0);
             if (send_errno != Network::Errno::SUCCESS) {
                 return Translate(std::make_pair(sent, send_errno));
             }
-            if (sent != static_cast<s32>(NextendoUch::FrameSize)) {
+            if (sent != static_cast<s32>(OnlineUch::FrameSize)) {
                 return {-1, Errno::MSGSIZE};
             }
             break;
@@ -2436,7 +2436,7 @@ Errno BSD::CloseImpl(s32 fd) {
         file_descriptors[fd].reset();
     }
 
-    // [Nextendo] DuplicateSocket() shares the same host socket between two fds; only the last
+    // [Online] DuplicateSocket() shares the same host socket between two fds; only the last
     // guest fd may really close, park or defer it.
     {
         std::lock_guard lock(fd_table_mutex);
@@ -2459,17 +2459,17 @@ Errno BSD::CloseImpl(s32 fd) {
     if (is_udp && bound_port > 0 && !was_connected && !was_shut_down &&
         !is_swsh_local_listener) {
         if (ParkUdpSocket(socket_to_close, bound_port)) {
-            LOG_INFO(Service, "[Nextendo] Parking UDP socket fd={} bound to port {}", fd,
+            LOG_INFO(Service, "[Online] Parking UDP socket fd={} bound to port {}", fd,
                      bound_port);
             return Errno::SUCCESS;
         }
     }
 
-    // [Nextendo] See DeferredCloseTcpSocket's declaration comment. Only for TCP sockets that
+    // [Online] See DeferredCloseTcpSocket's declaration comment. Only for TCP sockets that
     // were actually connected to a peer -- an unconnected/never-dialed socket has no peer that
     // could still have a reply in flight, so there's nothing to protect by delaying its close.
     if (!is_udp && was_connected) {
-        LOG_DEBUG(Service, "[Nextendo] Deferring real close of TCP socket fd={} by {}ms", fd,
+        LOG_DEBUG(Service, "[Online] Deferring real close of TCP socket fd={} by {}ms", fd,
                   TCP_CLOSE_GRACE.count());
         DeferredCloseTcpSocket(std::move(socket_to_close));
         return Errno::SUCCESS;
@@ -2491,7 +2491,7 @@ Expected<s32, Errno> BSD::DuplicateSocketImpl(s32 fd) {
         return Unexpected(Errno::MFILE);
     }
 
-    // [Nextendo] Copy the whole descriptor (type, connected, SNI state...), as Citron does; the
+    // [Online] Copy the whole descriptor (type, connected, SNI state...), as Citron does; the
     // per-fd datagram backlog stays with the original fd.
     file_descriptors[new_fd] = *file_descriptors[fd];
     file_descriptors[new_fd]->pending_datagrams.clear();
@@ -2545,8 +2545,8 @@ void BSD::OnProxyPacketReceived(const Network::ProxyPacket& packet) {
 }
 
 namespace {
-// [Nextendo] Wire format for a single nn::socket msghdr inside a SendMMsg/RecvMMsg buffer.
-// Mirrors Ryujinx-Nextendo's BsdMsgHdr::Deserialize/Serialize byte-for-byte (itself matching
+// [Online] Wire format for a single nn::socket msghdr inside a SendMMsg/RecvMMsg buffer.
+// Mirrors Ryujinx-Online's BsdMsgHdr::Deserialize/Serialize byte-for-byte (itself matching
 // the real NX ABI): msg_namelen, [name], iov_count, iov_count * (u64 len, [data]),
 // control_len, [control], flags, then a trailing "length" field the real syscall uses to
 // report bytes transferred for that specific message.
@@ -2677,13 +2677,13 @@ void BSD::SendMMsg(HLERequestContext& ctx) {
 
     LOG_DEBUG(Service, "called. fd={} vlen={} flags=0x{:x}", fd, vlen, flags);
 
-    // [Nextendo] Was a hard EOPNOTSUPP stub that never touched the socket at all -- every
+    // [Online] Was a hard EOPNOTSUPP stub that never touched the socket at all -- every
     // title that uses sendmmsg() for its TLS/gRPC handshake data (Splatoon 3's
     // NintendoSDK_gRPC_For_NPLN stack does) had that data silently dropped: the underlying
     // TCP connection could complete perfectly (confirmed: SO_ERROR came back 0) and the game
     // would still sit forever waiting for a response to a handshake it never actually sent.
     // Sends each message individually via the same SendImpl every other BSD send call uses
-    // (including its TLS SNI injection for a ClientHello) rather than Ryujinx-Nextendo's
+    // (including its TLS SNI injection for a ClientHello) rather than Ryujinx-Online's
     // single batched scatter-gather send -- functionally equivalent for both a stream socket
     // (message boundaries don't matter) and a datagram one (each message is its own
     // datagram), just simpler and lower-risk to get right.
@@ -2695,10 +2695,10 @@ void BSD::SendMMsg(HLERequestContext& ctx) {
         return;
     }
 
-    // [Nextendo] This buffer is a "receive" (B) descriptor: the game pre-populates it with the
+    // [Online] This buffer is a "receive" (B) descriptor: the game pre-populates it with the
     // message data to send and expects the service to both read that AND write the per-message
     // length fields back into the SAME buffer afterward (a real in-out MapAlias, not the usual
-    // one-way A-in/B-out split -- matches Ryujinx-Nextendo reading and writing the exact same
+    // one-way A-in/B-out split -- matches Ryujinx-Online reading and writing the exact same
     // ReceiveBuff[0] region). ctx.ReadBuffer() only ever looks at A/X descriptors and silently
     // returned empty for this call; read B's raw guest memory directly instead.
     std::vector<u8> raw_buffer;
@@ -2729,9 +2729,9 @@ void BSD::SendMMsg(HLERequestContext& ctx) {
             concatenated.insert(concatenated.end(), segment.begin(), segment.end());
         }
 
-        if (Kernel::Svc::IsNextendoDeadlineWatchActive()) {
+        if (Kernel::Svc::IsOnlineDeadlineWatchActive()) {
             const auto* cur = Kernel::GetCurrentThreadPointer(system.Kernel());
-            LOG_INFO(Service, "[Nextendo][SCHED-WATCH] SendMMsg on thread id={} prio={}",
+            LOG_INFO(Service, "[Online][SCHED-WATCH] SendMMsg on thread id={} prio={}",
                      cur ? cur->GetThreadId() : 0, cur ? cur->GetPriority() : -1);
         }
         auto [sent, send_errno] = SendImpl(fd, flags | msg.flags, concatenated);
@@ -2760,7 +2760,7 @@ void BSD::RecvMMsg(HLERequestContext& ctx) {
     const s32 fd = rp.Pop<s32>();
     const s32 vlen = rp.Pop<s32>();
     const u32 flags = rp.Pop<u32>();
-    rp.Pop<u32>(); // reserved, unused -- matches Ryujinx-Nextendo's own RecvMMsg signature
+    rp.Pop<u32>(); // reserved, unused -- matches Ryujinx-Online's own RecvMMsg signature
     struct TimeVal {
         u64 tv_sec;
         u64 tv_usec;
@@ -2770,11 +2770,11 @@ void BSD::RecvMMsg(HLERequestContext& ctx) {
 
     LOG_DEBUG(Service, "called. fd={} vlen={} flags=0x{:x}", fd, vlen, flags);
 
-    // [Nextendo] Same fix as SendMMsg above (was a hard EOPNOTSUPP stub) -- a title that
+    // [Online] Same fix as SendMMsg above (was a hard EOPNOTSUPP stub) -- a title that
     // batches its sends via sendmmsg() needs the matching recvmmsg() to read the response, or
     // the handshake goes out fine and the reply can never come back (confirmed directly:
     // Splatoon 3 calls this immediately after SendMMsg on the same fd). `timeout` is
-    // deliberately unused, matching Ryujinx-Nextendo's own reference implementation (see its
+    // deliberately unused, matching Ryujinx-Online's own reference implementation (see its
     // TODO on ManagedSocket.RecvMMsg) -- non-blocking behavior still comes the normal way,
     // through FLAG_MSG_DONTWAIT / O_NONBLOCK.
     if (!IsFileDescriptorValid(fd)) {
@@ -2814,9 +2814,9 @@ void BSD::RecvMMsg(HLERequestContext& ctx) {
         }
 
         std::vector<u8> received(capacity);
-        if (Kernel::Svc::IsNextendoDeadlineWatchActive()) {
+        if (Kernel::Svc::IsOnlineDeadlineWatchActive()) {
             const auto* cur = Kernel::GetCurrentThreadPointer(system.Kernel());
-            LOG_INFO(Service, "[Nextendo][SCHED-WATCH] RecvMMsg (pre-recv) on thread id={} prio={}",
+            LOG_INFO(Service, "[Online][SCHED-WATCH] RecvMMsg (pre-recv) on thread id={} prio={}",
                      cur ? cur->GetThreadId() : 0, cur ? cur->GetPriority() : -1);
         }
         const FileDescriptor& descriptor = *file_descriptors[fd];

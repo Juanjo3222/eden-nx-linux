@@ -21,7 +21,7 @@ class KReadableEvent;
 
 namespace Service::OLSC {
 
-// [Nextendo] Asynchronous olsc operation, run on its own host thread. Its result and completion
+// [Online] Asynchronous olsc operation, run on its own host thread. Its result and completion
 // event back the three objects below.
 class AsyncOperation {
 public:

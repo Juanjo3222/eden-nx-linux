@@ -8,9 +8,9 @@
 #include <string_view>
 #include "common/common_types.h"
 
-namespace Common::NextendoAccount {
+namespace Common::OnlineAccount {
 
-// The linked Nextendo Network account. Written by the login dialog, read by the acc service so the
+// The linked Online Network account. Written by the login dialog, read by the acc service so the
 // NEX login presents the account's persistent principal id. Stored as key=value, not JSON, so it
 // stays readable if a field is added later.
 
@@ -31,8 +31,8 @@ void Save(u64 pid, std::string_view username, std::string_view friend_code,
 void Clear();
 bool ClearIfTokenMatches(std::string_view token);
 
-// Mirrors the link state onto the guest SD card (sdmc_root/config/nextendo/session.txt) so
+// Mirrors the link state onto the guest SD card (sdmc_root/config/online/session.txt) so
 // homebrew can read its signed-in identity with a plain fopen(), no BAAS id_token needed.
 void WriteGuestBridge(const std::filesystem::path& sdmc_root);
 
-} // namespace Common::NextendoAccount
+} // namespace Common::OnlineAccount

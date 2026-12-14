@@ -120,7 +120,7 @@ static void ThrowFatalError(Core::System& system, Result error_code, FatalType f
         GenerateErrorReport(system, error_code, info);
         [[fallthrough]];
     case FatalType::ErrorScreen:
-        // [Nextendo] Game-generated fatals raised when online services answer late or not at
+        // [Online] Game-generated fatals raised when online services answer late or not at
         // all (SSBU and others). Log and keep running instead of killing emulation.
         if (module == 56 || module == 359) {
             LOG_WARNING(Service_Fatal,

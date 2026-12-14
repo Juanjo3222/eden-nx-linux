@@ -728,8 +728,8 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
         context_menu.addAction(tr("Open Transferable Pipeline Cache"));
     QAction* ryujinx = context_menu.addAction(tr("Link to Ryujinx"));
     QAction* download_online_schedule = nullptr;
-    if (WebService::NextendoApi::Features::BcatSeeds &&
-        Nextendo::BcatTitles::IsBcatTitle(program_id)) {
+    if (WebService::OnlineApi::Features::BcatSeeds &&
+        Online::BcatTitles::IsBcatTitle(program_id)) {
         download_online_schedule = context_menu.addAction(tr("Download Online Data"));
     }
     QAction* install_ssbu_mods = nullptr;
@@ -859,7 +859,7 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
             [this, program_id]() { emit LinkToRyujinxRequested(program_id); });
     if (download_online_schedule) {
         connect(download_online_schedule, &QAction::triggered, this,
-                [this, program_id]() { emit DownloadNextendoScheduleRequested(program_id); });
+                [this, program_id]() { emit DownloadOnlineScheduleRequested(program_id); });
     }
     if (install_ssbu_mods) {
         connect(install_ssbu_mods, &QAction::triggered, this,

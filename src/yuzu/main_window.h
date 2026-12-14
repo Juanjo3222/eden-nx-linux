@@ -60,10 +60,10 @@ class PerformanceOverlay;
 enum class GameListOpenTarget;
 enum class DumpRomFSTarget;
 class GameListPlaceholder;
-class NextendoAccountDialog;
-class NextendoController;
-class NextendoToast;
-class NextendoUpdater;
+class OnlineAccountDialog;
+class OnlineController;
+class OnlineToast;
+class OnlineUpdater;
 class QDialog;
 class QMenu;
 class QToolButton;
@@ -186,14 +186,14 @@ public:
 
     std::filesystem::path GetShortcutPath(QtCommon::Game::ShortcutTarget target);
 
-    // [Nextendo] Online schedule / BCAT delivery packages (nextendo/online_main_window.cpp).
-    void OfferNextendoByamlDownload(u64 title_id);
-    void NextendoByamlDownloadFromMenu(u64 title_id);
-    void NextendoInstallSsbuMods(u64 title_id);
-    void NextendoRunNatTest();
-    bool NextendoByamlRequired(u64 title_id) const;
-    bool NextendoByamlInstalled(u64 title_id) const;
-    bool NextendoByamlSkipped(u64 title_id) const;
+    // [Online] Online schedule / BCAT delivery packages (online/online_main_window.cpp).
+    void OfferOnlineByamlDownload(u64 title_id);
+    void OnlineByamlDownloadFromMenu(u64 title_id);
+    void OnlineInstallSsbuMods(u64 title_id);
+    void OnlineRunNatTest();
+    bool OnlineByamlRequired(u64 title_id) const;
+    bool OnlineByamlInstalled(u64 title_id) const;
+    bool OnlineByamlSkipped(u64 title_id) const;
 
 signals:
 
@@ -618,51 +618,51 @@ private:
 
     void InstallFirmware(const QString& location, bool recursive = false);
 
-    // [Nextendo] Hooks implemented in nextendo/online_main_window.cpp.
-    void NextendoInitialize();
-    void NextendoConnectMenu();
-    void NextendoOpenAccountPage(int page);
-    void NextendoUpdateAccountButton();
-    QString NextendoGamePath(u64 title_id) const;
-    void NextendoPrepareOnlinePatches(const QString& filename,
+    // [Online] Hooks implemented in online/online_main_window.cpp.
+    void OnlineInitialize();
+    void OnlineConnectMenu();
+    void OnlineOpenAccountPage(int page);
+    void OnlineUpdateAccountButton();
+    QString OnlineGamePath(u64 title_id) const;
+    void OnlinePrepareOnlinePatches(const QString& filename,
                                       const Service::AM::FrontendAppletParameters& params);
-    void NextendoLoadFailed();
-    bool NextendoBeforeBoot(u64 title_id);
-    void NextendoApplyPerGameWorkarounds(u64 title_id);
-    void NextendoOnGameBooted(const std::string& title_name);
-    void NextendoOnStartGame();
-    void NextendoOnEmulationStopped();
-    void NextendoOnClose();
-    void NextendoAfterShutdownOnClose();
-    void SyncNextendoHistory();
-    void NextendoByamlMarkSkipped(u64 title_id) const;
-    bool NextendoByamlDownload(u64 title_id);
-    void RunNextendoByamlDownloadWithProgress(u64 title_id);
-    void SilentlyDownloadNextendoByaml(u64 title_id);
+    void OnlineLoadFailed();
+    bool OnlineBeforeBoot(u64 title_id);
+    void OnlineApplyPerGameWorkarounds(u64 title_id);
+    void OnlineOnGameBooted(const std::string& title_name);
+    void OnlineOnStartGame();
+    void OnlineOnEmulationStopped();
+    void OnlineOnClose();
+    void OnlineAfterShutdownOnClose();
+    void SyncOnlineHistory();
+    void OnlineByamlMarkSkipped(u64 title_id) const;
+    bool OnlineByamlDownload(u64 title_id);
+    void RunOnlineByamlDownloadWithProgress(u64 title_id);
+    void SilentlyDownloadOnlineByaml(u64 title_id);
 
-    NextendoController* nextendo_controller = nullptr;
-    NextendoToast* nextendo_toast = nullptr;
-    NextendoUpdater* nextendo_updater = nullptr;
-    QDialog* nextendo_signin_dialog = nullptr;
-    NextendoAccountDialog* nextendo_account_dialog_instance = nullptr;
-    QMenu* nextendo_menu = nullptr;
-    QAction* nextendo_action_open_account = nullptr;
-    QAction* nextendo_action_sign_in = nullptr;
-    QAction* nextendo_action_sign_out = nullptr;
-    QAction* nextendo_action_redirection = nullptr;
-    QAction* nextendo_action_cloud_sync = nullptr;
-    QAction* nextendo_action_notifications = nullptr;
-    QTimer nextendo_presence_timer;
-    QToolButton* nextendo_account_button = nullptr;
-    std::string nextendo_last_presence_key;
-    qint64 nextendo_last_presence_ms = 0;
+    OnlineController* online_controller = nullptr;
+    OnlineToast* online_toast = nullptr;
+    OnlineUpdater* online_updater = nullptr;
+    QDialog* online_signin_dialog = nullptr;
+    OnlineAccountDialog* online_account_dialog_instance = nullptr;
+    QMenu* online_menu = nullptr;
+    QAction* online_action_open_account = nullptr;
+    QAction* online_action_sign_in = nullptr;
+    QAction* online_action_sign_out = nullptr;
+    QAction* online_action_redirection = nullptr;
+    QAction* online_action_cloud_sync = nullptr;
+    QAction* online_action_notifications = nullptr;
+    QTimer online_presence_timer;
+    QToolButton* online_account_button = nullptr;
+    std::string online_last_presence_key;
+    qint64 online_last_presence_ms = 0;
     // Title being booted/run (set before LoadROM), and the program id play time is counted for.
-    u64 nextendo_title_id = 0;
-    u64 nextendo_playtime_program_id = 0;
-    std::string nextendo_game_name;
-    std::string nextendo_game_icon_base64;
-    bool nextendo_bcat_autodownload_done = false;
-    bool nextendo_main_window_closing = false;
+    u64 online_title_id = 0;
+    u64 online_playtime_program_id = 0;
+    std::string online_game_name;
+    std::string online_game_icon_base64;
+    bool online_bcat_autodownload_done = false;
+    bool online_main_window_closing = false;
 
 protected:
     void dropEvent(QDropEvent* event) override;

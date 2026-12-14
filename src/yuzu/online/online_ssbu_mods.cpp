@@ -20,7 +20,7 @@
 #include "web_service/github_releases.h"
 #include "yuzu/online/online_zip.h"
 
-namespace Nextendo::SsbuMods {
+namespace Online::SsbuMods {
 
 namespace fs = std::filesystem;
 
@@ -416,4 +416,4 @@ Report Install() {
     return report;
 }
 
-} // namespace Nextendo::SsbuMods
+} // namespace Online::SsbuMods

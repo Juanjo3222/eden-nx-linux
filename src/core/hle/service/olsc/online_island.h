@@ -14,19 +14,19 @@
 
 #include "common/common_types.h"
 
-// [Nextendo] Island backup of Animal Crossing: New Horizons, done by the GAME itself (title
+// [Online] Island backup of Animal Crossing: New Horizons, done by the GAME itself (title
 // screen, minus button, island backup settings) through olsc:u, like on a Switch and like
-// Ryujinx-Nextendo 1.9.9. Nintendo's rule (ACNH 3.0.3, olsc 22.5.0): ONE slot per account, the
+// Ryujinx-Online 1.9.9. Nintendo's rule (ACNH 3.0.3, olsc 22.5.0): ONE slot per account, the
 // last island sent replaces the previous one, restore is allowed for the account holder. The
 // emulator adds no window: the game's own menu drives everything.
 //
 // This header holds the logic without IPC (zip, fingerprint, olsc state, restore), which the
 // tests cover, and the cloud operations used by olsc:u and by the frontend after the game.
-namespace Service::OLSC::NextendoIsland {
+namespace Service::OLSC::OnlineIsland {
 
 constexpr u64 AcnhTitleId = 0x01006F8002326000ULL;
 
-// Titles whose backup goes to the Nextendo server (Device save, one per account).
+// Titles whose backup goes to the Online server (Device save, one per account).
 constexpr bool IsStrict(u64 title_id) {
     return title_id == AcnhTitleId;
 }
@@ -128,9 +128,9 @@ std::vector<std::pair<std::string, OlscEntry>> AllPending();
 void NoteUser(u64 title_id, const std::string& key);
 std::string LastUserKey(u64 title_id);
 
-// ---- cloud (Nextendo server) ------------------------------------------------------------------
+// ---- cloud (Online server) ------------------------------------------------------------------
 
-// Linked Nextendo account with a token (and a build with the web service).
+// Linked Online account with a token (and a build with the web service).
 bool Usable();
 
 // Identifier of this installation ("citron:3fa2c1d0"), kept in the island's metadata.
@@ -174,4 +174,4 @@ void AfterGame(u64 title_id, bool start);
 // Waits at most timeout_ms for the background uploads to end (window close).
 void WaitIdle(int timeout_ms);
 
-} // namespace Service::OLSC::NextendoIsland
+} // namespace Service::OLSC::OnlineIsland

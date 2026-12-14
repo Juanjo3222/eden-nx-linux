@@ -15,12 +15,12 @@ class System;
 }
 
 // Incoming game invitations, kept until accepted, declined or expired (5 minutes server-side).
-class NextendoGameInvites final : public QObject {
+class OnlineGameInvites final : public QObject {
     Q_OBJECT
 public:
-    using Invite = WebService::NextendoApi::GameInvitation;
+    using Invite = WebService::OnlineApi::GameInvitation;
 
-    explicit NextendoGameInvites(Core::System& system, QObject* parent = nullptr);
+    explicit OnlineGameInvites(Core::System& system, QObject* parent = nullptr);
 
     // Unexpired invites, newest first.
     std::vector<Invite> Pending() const;

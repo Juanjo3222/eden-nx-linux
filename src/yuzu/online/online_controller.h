@@ -22,17 +22,17 @@ namespace Common {
 struct UUID;
 }
 
-class NextendoGameInvites;
+class OnlineGameInvites;
 
 // Online account state: sign-in/out, the signed-in account (name, avatar, request count), the
 // friend poll that feeds the guest friend service and the notifications. One instance, owned by
 // MainWindow. Network calls run on worker threads; signals arrive on the UI thread.
-class NextendoController : public QObject {
+class OnlineController : public QObject {
     Q_OBJECT
 
 public:
-    explicit NextendoController(Core::System& system, QObject* parent = nullptr);
-    ~NextendoController() override;
+    explicit OnlineController(Core::System& system, QObject* parent = nullptr);
+    ~OnlineController() override;
 
     bool IsLinked() const;
 
@@ -60,10 +60,10 @@ public:
     void QuickStart(u64 title_id);
 
     // Last known state, for windows that open later. Empty when signed out.
-    const WebService::NextendoApi::Me& Account() const {
+    const WebService::OnlineApi::Me& Account() const {
         return account;
     }
-    const WebService::NextendoApi::FriendList& Friends() const {
+    const WebService::OnlineApi::FriendList& Friends() const {
         return friends;
     }
     // The signed-in player's picture; null when none or not loaded yet.
@@ -72,7 +72,7 @@ public:
     }
     int PendingRequests() const;
 
-    NextendoGameInvites* GameInvites() const {
+    OnlineGameInvites* GameInvites() const {
         return game_invites;
     }
 
@@ -111,11 +111,11 @@ private:
     bool signing_in = false;
     bool was_linked = false;
 
-    WebService::NextendoApi::Me account;
-    WebService::NextendoApi::FriendList friends;
+    WebService::OnlineApi::Me account;
+    WebService::OnlineApi::FriendList friends;
     QPixmap own_avatar;
     s64 own_avatar_version = -1;
     s64 own_avatar_loading_version = -1;
 
-    NextendoGameInvites* game_invites = nullptr;
+    OnlineGameInvites* game_invites = nullptr;
 };

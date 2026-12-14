@@ -7,7 +7,7 @@
 
 namespace Kernel::Svc {
 
-std::atomic<u64> g_nextendo_deadline_watch_until_ms{0};
+std::atomic<u64> g_online_deadline_watch_until_ms{0};
 
 namespace {
 u64 NowMs() {
@@ -17,17 +17,17 @@ u64 NowMs() {
 }
 } // namespace
 
-void ArmNextendoDeadlineWatch(u64 duration_ms) {
-    g_nextendo_deadline_watch_until_ms.store(NowMs() + duration_ms, std::memory_order_relaxed);
+void ArmOnlineDeadlineWatch(u64 duration_ms) {
+    g_online_deadline_watch_until_ms.store(NowMs() + duration_ms, std::memory_order_relaxed);
 }
 
-bool IsNextendoDeadlineWatchActive() {
-    const u64 until_ms = g_nextendo_deadline_watch_until_ms.load(std::memory_order_relaxed);
+bool IsOnlineDeadlineWatchActive() {
+    const u64 until_ms = g_online_deadline_watch_until_ms.load(std::memory_order_relaxed);
     if (until_ms == 0) {
         return false;
     }
     if (NowMs() >= until_ms) {
-        g_nextendo_deadline_watch_until_ms.store(0, std::memory_order_relaxed);
+        g_online_deadline_watch_until_ms.store(0, std::memory_order_relaxed);
         return false;
     }
     return true;

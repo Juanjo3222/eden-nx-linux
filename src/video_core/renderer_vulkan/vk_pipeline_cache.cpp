@@ -343,14 +343,14 @@ size_t GetTotalPipelineWorkers() {
 #endif
 }
 
-// [Nextendo] Pipeline workers run one per host core at normal priority, so a burst of new shaders
+// [Online] Pipeline workers run one per host core at normal priority, so a burst of new shaders
 // takes every core away from the emulated CPU threads: the game slows down, and in an online match
 // its netcode answers late and the other players drop it. While an online title runs, build at
 // below-normal priority instead. Workers still use every idle core (the boot-time cache load is
 // as fast as before), but the scheduler always runs the emulated CPU, GPU and socket threads
 // first; with asynchronous shaders the game just draws without the new shader a little longer.
 std::optional<Common::ThreadPriority> PipelineWorkerPriority() {
-    if (Nextendo::OnlineTuning::IsActive()) {
+    if (Online::OnlineTuning::IsActive()) {
         return Common::ThreadPriority::Low;
     }
     return std::nullopt;

@@ -14,7 +14,7 @@
 
 namespace Service::OLSC {
 
-namespace Island = NextendoIsland;
+namespace Island = OnlineIsland;
 
 namespace olsc_app_detail {
 
@@ -24,15 +24,15 @@ static Result ToResult(Island::Outcome outcome) {
     case Island::Outcome::Unchanged:
         return ResultSuccess;
     case Island::Outcome::Unavailable:
-        return ResultNextendoUnavailable;
+        return ResultOnlineUnavailable;
     case Island::Outcome::Refused:
-        return ResultNextendoServerRefused;
+        return ResultOnlineServerRefused;
     case Island::Outcome::NoLocalSave:
-        return ResultNextendoNoLocalSave;
+        return ResultOnlineNoLocalSave;
     case Island::Outcome::InvalidIsland:
-        return ResultNextendoInvalidIsland;
+        return ResultOnlineInvalidIsland;
     default:
-        return ResultNextendoNetworkError;
+        return ResultOnlineNetworkError;
     }
 }
 
@@ -101,14 +101,14 @@ Result IOlscServiceForApplication::VerifySaveDataBackupLicenseAsync(
     Out<SharedPointer<IAsyncResult>> out_async, NS::Uid account_id) {
     R_UNLESS(initialized, ResultNotInitialized);
     const u64 title_id = TitleId();
-    LOG_INFO(Service_OLSC, "[Nextendo] olsc: VerifySaveDataBackupLicenseAsync {}",
+    LOG_INFO(Service_OLSC, "[Online] olsc: VerifySaveDataBackupLicenseAsync {}",
              account_id.uuid.FormattedString());
 
-    // At Nintendo: the subscription. Here: a usable Nextendo account AND a server that archives
+    // At Nintendo: the subscription. Here: a usable Online account AND a server that archives
     // this game (until it does, backup cannot be enabled, instead of failing at every save).
     *out_async = std::make_shared<IAsyncResult>(system, [title_id]() -> Result {
         if (!Island::IsStrict(title_id)) {
-            return ResultNextendoUnavailable;
+            return ResultOnlineUnavailable;
         }
         return ToResult(Island::GetMeta(title_id).first);
     });
@@ -141,7 +141,7 @@ Result IOlscServiceForApplication::SetSaveDataBackupSettingEnabled(bool enabled,
     Island::Update(KeyFor(account_id), [enabled](Island::OlscEntry& e) {
         e.setting = static_cast<u8>(enabled ? 1 : 2);
     });
-    LOG_INFO(Service_OLSC, "[Nextendo] olsc: SetSaveDataBackupSettingEnabled {} {}",
+    LOG_INFO(Service_OLSC, "[Online] olsc: SetSaveDataBackupSettingEnabled {} {}",
              account_id.uuid.FormattedString(), enabled);
     R_SUCCEED();
 }
@@ -185,7 +185,7 @@ Result IOlscServiceForApplication::UpdateSaveDataBackupInfoCacheAsync(
     const std::string key = KeyFor(account_id);
     *out_async = std::make_shared<IAsyncResult>(system, [title_id, key]() -> Result {
         if (!Island::IsStrict(title_id)) {
-            return ResultNextendoUnavailable;
+            return ResultOnlineUnavailable;
         }
         const auto [rc, island] = Island::GetMeta(title_id);
         if (rc == Island::Outcome::Ok) {
@@ -209,7 +209,7 @@ Result IOlscServiceForApplication::ListDownloadableSaveDataBackupInfoAsync(
     *out_async = std::make_shared<IAsyncListDownloadableSaveDataBackupInfo>(
         system, [title_id, key](std::vector<SaveDataBackupInfo>& entries) -> Result {
             if (!Island::IsStrict(title_id)) {
-                return ResultNextendoUnavailable;
+                return ResultOnlineUnavailable;
             }
             const auto [rc, island] = Island::GetMeta(title_id);
             if (rc != Island::Outcome::Ok) {
@@ -221,7 +221,7 @@ Result IOlscServiceForApplication::ListDownloadableSaveDataBackupInfoAsync(
                 Island::WriteBackupInfo(info, island.rev, island.posix_time, island.custom);
                 entries.push_back(info);
             }
-            LOG_INFO(Service_OLSC, "[Nextendo] olsc: {} island(s) to restore", entries.size());
+            LOG_INFO(Service_OLSC, "[Online] olsc: {} island(s) to restore", entries.size());
             return ResultSuccess;
         });
     R_SUCCEED();
@@ -233,12 +233,12 @@ Result IOlscServiceForApplication::DownloadSaveDataBackupAsync(
     R_UNLESS(initialized, ResultNotInitialized);
     const u64 title_id = TitleId();
     const std::string key = KeyFor(account_id);
-    LOG_INFO(Service_OLSC, "[Nextendo] olsc: DownloadSaveDataBackupAsync {} id={}",
+    LOG_INFO(Service_OLSC, "[Online] olsc: DownloadSaveDataBackupAsync {} id={}",
              account_id.uuid.FormattedString(), backup_id);
     *out_async =
         std::make_shared<IAsyncTransferSaveDataBackup>(system, [title_id, key]() -> Result {
             if (!Island::IsStrict(title_id)) {
-                return ResultNextendoUnavailable;
+                return ResultOnlineUnavailable;
             }
             return ToResult(Island::Download(title_id, Island::FindDeviceSaveDir(title_id), key));
         });
@@ -250,12 +250,12 @@ Result IOlscServiceForApplication::UploadSaveDataBackupAsync(
     R_UNLESS(initialized, ResultNotInitialized);
     const u64 title_id = TitleId();
     const std::string key = KeyFor(account_id);
-    LOG_INFO(Service_OLSC, "[Nextendo] olsc: UploadSaveDataBackupAsync {}",
+    LOG_INFO(Service_OLSC, "[Online] olsc: UploadSaveDataBackupAsync {}",
              account_id.uuid.FormattedString());
     *out_async =
         std::make_shared<IAsyncTransferSaveDataBackup>(system, [title_id, key]() -> Result {
             if (!Island::IsStrict(title_id)) {
-                return ResultNextendoUnavailable;
+                return ResultOnlineUnavailable;
             }
             return ToResult(
                 Island::Upload(title_id, Island::FindDeviceSaveDir(title_id), key, false));

@@ -17,7 +17,7 @@ inline constexpr std::string_view CapabilityAny = "versions.any.v1";
 
 // Verifies a signed game_catalog envelope (catalog-key-1, Ed25519 over the exact payload bytes)
 // and turns it into requirements. Throws std::runtime_error when the document must not be used.
-Nextendo::CompatibleTitles::CatalogRequirements VerifyCatalog(const std::string& envelope,
+Online::CompatibleTitles::CatalogRequirements VerifyCatalog(const std::string& envelope,
                                                               const std::string& public_key,
                                                               std::int64_t now,
                                                               bool allow_expired = false);

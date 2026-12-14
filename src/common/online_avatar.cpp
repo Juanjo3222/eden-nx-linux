@@ -6,7 +6,7 @@
 
 #include "common/online_avatar.h"
 
-namespace Common::NextendoAvatar {
+namespace Common::OnlineAvatar {
 
 namespace {
 
@@ -60,4 +60,4 @@ std::vector<u8> GetSelfJPEG() {
     return Base64Decode(g_self_jpeg_base64);
 }
 
-} // namespace Common::NextendoAvatar
+} // namespace Common::OnlineAvatar

@@ -17,14 +17,14 @@
 namespace Service::OLSC {
 
 AsyncOperation::AsyncOperation(Core::System& system, std::function<Result()> work)
-    : service_context{system, "olsc:nextendo"}, event{service_context},
-      result{ResultNextendoNotDone} {
-    worker = system.Kernel().RunOnHostCoreThread("olsc:nextendo", [this, fn = std::move(work)] {
-        Result rc = ResultNextendoNetworkError;
+    : service_context{system, "olsc:online"}, event{service_context},
+      result{ResultOnlineNotDone} {
+    worker = system.Kernel().RunOnHostCoreThread("olsc:online", [this, fn = std::move(work)] {
+        Result rc = ResultOnlineNetworkError;
         try {
             rc = fn();
         } catch (const std::exception& e) {
-            LOG_WARNING(Service_OLSC, "[Nextendo] olsc: {}", e.what());
+            LOG_WARNING(Service_OLSC, "[Online] olsc: {}", e.what());
         }
         result = rc;
         done.store(true);
@@ -42,7 +42,7 @@ AsyncOperation::~AsyncOperation() {
 }
 
 Result AsyncOperation::Get() const {
-    return done.load() ? result : ResultNextendoNotDone;
+    return done.load() ? result : ResultOnlineNotDone;
 }
 
 bool AsyncOperation::HasDone() const {

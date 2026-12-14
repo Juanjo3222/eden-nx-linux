@@ -9,7 +9,7 @@
 
 namespace Service::Account {
 // Sets birthday if they dont have one set
-inline constexpr auto NextendoCachedAccountInfo = [] {
+inline constexpr auto OnlineCachedAccountInfo = [] {
     std::array<std::uint8_t, 0x68> data{};
     constexpr char birthday[] = "2000-01-01";
     for (std::size_t i = 0; i < sizeof(birthday); ++i) {
@@ -21,11 +21,11 @@ inline constexpr auto NextendoCachedAccountInfo = [] {
 // SDK CachedNintendoAccountInfo::GetCountry reads a NUL-terminated string of at most 4 bytes at
 // 0x20 of the user base (GetGender reads 0x10, GetRegion 0x24). Mario Kart 8 Deluxe copies it into
 // its online profile, which is where the other players' flag comes from.
-inline constexpr std::size_t NextendoCachedAccountCountryOffset = 0x20;
+inline constexpr std::size_t OnlineCachedAccountCountryOffset = 0x20;
 
 // Two ASCII letters, upper-cased; anything else becomes "" so the field stays empty rather than
 // carrying something the game would misread.
-inline std::string NormalizeNextendoCountry(std::string_view value) {
+inline std::string NormalizeOnlineCountry(std::string_view value) {
     while (!value.empty() && (value.front() == ' ' || value.front() == '\t')) {
         value.remove_prefix(1);
     }
@@ -52,11 +52,11 @@ inline std::string NormalizeNextendoCountry(std::string_view value) {
 
 // The user base with the account's country at 0x20. An empty or invalid country leaves the field
 // zeroed, which is what the game always got before (no flag).
-inline std::array<std::uint8_t, 0x68> MakeNextendoCachedAccountInfo(std::string_view country) {
-    auto data = NextendoCachedAccountInfo;
-    const std::string code = NormalizeNextendoCountry(country);
+inline std::array<std::uint8_t, 0x68> MakeOnlineCachedAccountInfo(std::string_view country) {
+    auto data = OnlineCachedAccountInfo;
+    const std::string code = NormalizeOnlineCountry(country);
     for (std::size_t i = 0; i < code.size(); ++i) {
-        data[NextendoCachedAccountCountryOffset + i] = static_cast<std::uint8_t>(code[i]);
+        data[OnlineCachedAccountCountryOffset + i] = static_cast<std::uint8_t>(code[i]);
     }
     return data;
 }

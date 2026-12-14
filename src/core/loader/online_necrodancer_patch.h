@@ -8,7 +8,7 @@
 
 #include "common/common_types.h"
 
-namespace Loader::NextendoNecroDancerPatch {
+namespace Loader::OnlineNecroDancerPatch {
 
 // Applies the built-in Crypt of the NecroDancer job-release fix to its main NSO
 // ([NSOHeader][segments], the layout PatchManager::PatchNSO uses). Returns nso unchanged for any
@@ -16,4 +16,4 @@ namespace Loader::NextendoNecroDancerPatch {
 std::vector<u8> ApplyIfMatch(u64 title_id, const std::array<u8, 0x20>& build_id,
                              std::vector<u8> nso);
 
-} // namespace Loader::NextendoNecroDancerPatch
+} // namespace Loader::OnlineNecroDancerPatch

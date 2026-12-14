@@ -73,7 +73,7 @@ void QtFriendInvitation::ShowInvitation(const Core::Frontend::FriendInvitationRe
         [this, request, title_id, completion = std::move(completion)] {
         // The Online server has no game invitations yet: answer "cancelled" without a window.
         if (dialog || !parent || request.mode == 10 ||
-            !WebService::NextendoApi::Features::GameInvitations) {
+            !WebService::OnlineApi::Features::GameInvitations) {
             completion(ResultUnknown.raw);
             return;
         }
@@ -111,17 +111,17 @@ void QtFriendInvitation::ShowInvitation(const Core::Frontend::FriendInvitationRe
         connect(window, &QDialog::finished, window, [completion](int code) {
             completion(code == QDialog::Accepted ? 0 : ResultUnknown.raw);
         });
-        const auto generation = Common::NextendoAccount::GetGeneration();
-        auto* load = new QFutureWatcher<WebService::NextendoApi::FriendList>(window);
-        connect(load, &QFutureWatcher<WebService::NextendoApi::FriendList>::finished, window,
+        const auto generation = Common::OnlineAccount::GetGeneration();
+        auto* load = new QFutureWatcher<WebService::OnlineApi::FriendList>(window);
+        connect(load, &QFutureWatcher<WebService::OnlineApi::FriendList>::finished, window,
             [load, friends, message, send, request, generation] {
             const auto result = load->result();
             load->deleteLater();
-            if (generation != Common::NextendoAccount::GetGeneration()) {
+            if (generation != Common::OnlineAccount::GetGeneration()) {
                 message->setText(tr("Your account changed. Close this window and try again.")); return;
             }
             if (!result.ok) { message->setText(QString::fromStdString(result.error)); return; }
-            std::vector<WebService::NextendoApi::Friend> online, offline;
+            std::vector<WebService::OnlineApi::Friend> online, offline;
             for (const auto& friend_ : result.friends) {
                 bool matches = request.mode != 9;
                 for (const auto id : request.account_ids) {
@@ -169,10 +169,10 @@ void QtFriendInvitation::ShowInvitation(const Core::Frontend::FriendInvitationRe
                                  : tr("No friends are available to invite."));
             send->setEnabled(any);
         });
-        load->setFuture(QtConcurrent::run([] { return WebService::NextendoApi::GetFriends(); }));
+        load->setFuture(QtConcurrent::run([] { return WebService::OnlineApi::GetFriends(); }));
         connect(send, &QPushButton::clicked, window,
             [window, send, friends, message, request, title_id, generation] {
-            if (generation != Common::NextendoAccount::GetGeneration()) {
+            if (generation != Common::OnlineAccount::GetGeneration()) {
                 message->setText(tr("Your account changed. Reopen the invitation window.")); return;
             }
             std::vector<u64> recipients;
@@ -194,7 +194,7 @@ void QtFriendInvitation::ShowInvitation(const Core::Frontend::FriendInvitationRe
                 else { message->setText(QString::fromStdString(error)); send->setEnabled(true); }
             });
             task->setFuture(QtConcurrent::run([title_id, recipients, request] {
-                return WebService::NextendoApi::SendGameInvitation(title_id, recipients, request.user_data, request.description);
+                return WebService::OnlineApi::SendGameInvitation(title_id, recipients, request.user_data, request.description);
             }));
         });
         window->open();

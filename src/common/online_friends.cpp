@@ -15,7 +15,7 @@
 #include "common/online_account.h"
 #include "common/online_friends.h"
 
-namespace Common::NextendoFriends {
+namespace Common::OnlineFriends {
 
 namespace {
 std::mutex g_mutex;
@@ -24,15 +24,15 @@ s32 g_local_status = 0;
 std::string g_local_app_field;
 bool g_local_dirty = false;
 std::chrono::steady_clock::time_point g_local_last_push{};
-// Ryujinx-Nextendo re-publishes every 45s regardless of change, to stay under the account
+// Ryujinx-Online re-publishes every 45s regardless of change, to stay under the account
 // server's 90s presence TTL. An edge-triggered-only push lets an unchanging presence (e.g.
 // sitting in a hosted room) silently expire server-side while still active.
 constexpr auto kPresenceRefreshInterval = std::chrono::seconds{45};
 } // Anonymous namespace
 
 namespace {
-// [Nextendo] Mirror the friend list onto the guest's SD card, the same way
-// NextendoAccount::WriteGuestBridge exposes the signed-in account. Homebrew has no route to
+// [Online] Mirror the friend list onto the guest's SD card, the same way
+// OnlineAccount::WriteGuestBridge exposes the signed-in account. Homebrew has no route to
 // the friend service's IPC, so a plain file is the only way a title like Golden Balloon can
 // know who your friends are -- which is what lets it offer "race this friend's ghost"
 // instead of only a global leaderboard.
@@ -43,7 +43,7 @@ namespace {
 void WriteFriendBridgeLocked(const std::vector<Entry>& entries) {
     const auto path = FS::GetEdenPath(FS::EdenPath::SDMCDir) / "config" / "nextendo" /
                       "friends.txt";
-    if (!NextendoAccount::IsLinked()) {
+    if (!OnlineAccount::IsLinked()) {
         void(FS::RemoveFile(path)); // signed out -- do not leave a stale list behind
         return;
     }
@@ -73,7 +73,7 @@ std::vector<Entry> Get() {
 
 std::vector<Entry> GetWarm(int timeout_ms) {
     auto entries = Get(); // Same background refresh Get() always relies on -- just wait for it.
-    if (!entries.empty() || !Common::NextendoAccount::IsLinked()) {
+    if (!entries.empty() || !Common::OnlineAccount::IsLinked()) {
         return entries;
     }
 
@@ -162,4 +162,4 @@ bool TakeLocalPresenceForPublish(s32& status, std::string& app_field) {
     return true;
 }
 
-} // namespace Common::NextendoFriends
+} // namespace Common::OnlineFriends

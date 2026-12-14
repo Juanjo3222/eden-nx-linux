@@ -5,8 +5,8 @@
 
 #include "common/common_types.h"
 
-// Titles whose online data (schedule seed or BCAT delivery package) Nextendo serves.
-namespace Nextendo::BcatTitles {
+// Titles whose online data (schedule seed or BCAT delivery package) Online serves.
+namespace Online::BcatTitles {
 
 inline constexpr u64 Splatoon2Eu = 0x0100f8f0000a2000ULL;
 inline constexpr u64 Splatoon2Us = 0x01003bc0000a0000ULL;
@@ -38,4 +38,4 @@ inline constexpr bool IsBcatTitle(u64 title_id) {
     return IsSplatoon2(title_id) || title_id == Splatoon3 || IsPackage(title_id);
 }
 
-} // namespace Nextendo::BcatTitles
+} // namespace Online::BcatTitles

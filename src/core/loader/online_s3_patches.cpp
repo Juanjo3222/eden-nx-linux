@@ -15,7 +15,7 @@
 #include "web_service/npln_patch_catalog.h"
 #endif
 
-namespace Loader::NextendoS3Patches {
+namespace Loader::OnlineS3Patches {
 
 namespace {
 
@@ -23,7 +23,7 @@ namespace {
 // CTR uses Demonware and retains its independent built-in patches.
 
 // Crash Team Racing Nitro-Fueled v1.0.15, build 1C689518406930512C13DDF4217E7676.
-// Replaces the embedded Demonware RSA public key so signed Nextendo auth replies verify.
+// Replaces the embedded Demonware RSA public key so signed Online auth replies verify.
 constexpr std::array<u8, 309> kCtrServerTrust{{
     0x49, 0x50, 0x53, 0x33, 0x32, 0x04, 0x0B, 0x4E, 0x40, 0x01, 0x26, 0x30,
     0x82, 0x01, 0x22, 0x30, 0x0D, 0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7,
@@ -88,7 +88,7 @@ std::vector<u8> ApplyOne(std::vector<u8> nso, std::span<const u8> ips_bytes, siz
     auto in_file = std::make_shared<FileSys::VectorVfsFile>(nso, "nso");
     const auto patched = FileSys::PatchIPS(in_file, MakeIpsFile(ips_bytes));
     if (patched == nullptr) {
-        LOG_ERROR(Loader, "[Nextendo] Online patch #{} failed to apply", index);
+        LOG_ERROR(Loader, "[Online] Online patch #{} failed to apply", index);
         return nso;
     }
     if (applied) {
@@ -102,9 +102,9 @@ std::vector<u8> ApplyOne(std::vector<u8> nso, std::span<const u8> ips_bytes, siz
 std::vector<u8> ApplyIfMatch(const std::array<u8, 0x20>& build_id, std::vector<u8> nso,
                              std::string_view module_name, u64 title_id) {
     const auto build_id_raw = Common::HexToString(build_id);
-    if (nso.size() >= 0x100 && NextendoJd22::Apply(title_id, build_id_raw, module_name,
+    if (nso.size() >= 0x100 && OnlineJd22::Apply(title_id, build_id_raw, module_name,
                                                 std::span<u8>(nso).subspan(0x100))) {
-        LOG_INFO(Loader, "[Nextendo] JD2022 exact-build TLS trust applied");
+        LOG_INFO(Loader, "[Online] JD2022 exact-build TLS trust applied");
         return nso;
     }
 #ifdef ENABLE_WEB_SERVICE
@@ -117,7 +117,7 @@ std::vector<u8> ApplyIfMatch(const std::array<u8, 0x20>& build_id, std::vector<u
         bool applied = false;
         auto patched = ApplyOne(std::move(nso), catalog.ips, 0, &applied);
         if (applied) {
-            LOG_INFO(Loader, "[Nextendo] NPLN: catalog patch {} version {} applied (build {})",
+            LOG_INFO(Loader, "[Online] NPLN: catalog patch {} version {} applied (build {})",
                      catalog.id, catalog.version, build_id_raw);
         }
         return patched;
@@ -138,13 +138,13 @@ std::vector<u8> ApplyIfMatch(const std::array<u8, 0x20>& build_id, std::vector<u
             nso = ApplyOne(std::move(nso), known.patches[i], i);
         }
 
-        LOG_INFO(Loader, "[Nextendo] CTR: {} built-in patch(es) applied (build {})",
+        LOG_INFO(Loader, "[Online] CTR: {} built-in patch(es) applied (build {})",
                  known.patches.size(), build_id_hex);
         return nso;
     }
 
-    LOG_WARNING(Loader, "[Nextendo] No online patch available for CTR build {}", build_id_raw);
+    LOG_WARNING(Loader, "[Online] No online patch available for CTR build {}", build_id_raw);
     return nso;
 }
 
-} // namespace Loader::NextendoS3Patches
+} // namespace Loader::OnlineS3Patches

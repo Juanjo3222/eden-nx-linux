@@ -55,7 +55,7 @@ private:
         std::shared_ptr<Network::SocketBase> socket;
         s32 flags = 0;
         bool is_connection_based = false;
-        // [Nextendo] Socket shape as requested by the guest: UDP parking (BindImpl/CloseImpl)
+        // [Online] Socket shape as requested by the guest: UDP parking (BindImpl/CloseImpl)
         // and the Gamesync redirect (ConnectImpl) depend on it.
         Network::Domain domain = Network::Domain::INET;
         Network::Type type = Network::Type::DGRAM;
@@ -64,7 +64,7 @@ private:
         // Set once the guest shuts the socket down; a shut-down socket must never be parked.
         bool shut_down = false;
         bool sni_injected = false;
-        // [Nextendo] RecvImpl's post-handshake grace-wait (see bsd.cpp) should only cover a
+        // [Online] RecvImpl's post-handshake grace-wait (see bsd.cpp) should only cover a
         // reply that might genuinely still be in flight -- set true by SendImpl right after the
         // guest writes something on this socket, and consumed (cleared) the first time RecvImpl
         // uses the wait afterward. Without this, every immediate "is there anything else?"
@@ -74,18 +74,18 @@ private:
         // back-to-back after the real reply already arrived is the entire 1.6-1.7s stall before
         // the game gives up and resets the stream.
         bool awaiting_reply = false;
-        // [Nextendo] Splatoon 3's vendor-private setsockopt optname=0x80000001 (see bsd.cpp's
+        // [Online] Splatoon 3's vendor-private setsockopt optname=0x80000001 (see bsd.cpp's
         // SetSockOptImpl/GetSockOptImpl) is accepted but never applied to the real socket --
         // stash the bytes it was "set" to so a getsockopt right afterward echoes them back,
-        // matching Ryujinx-Nextendo's own _feignedSockOpts behavior for the same option.
+        // matching Ryujinx-Online's own _feignedSockOpts behavior for the same option.
         std::optional<std::array<u8, 8>> vendor_linger_feigned;
         bool connected = false;
-        // [Nextendo][DIAG] Set on a successful ConnectImpl -- lets ShutdownImpl log how long
+        // [Online][DIAG] Set on a successful ConnectImpl -- lets ShutdownImpl log how long
         // this specific connection actually lived before the guest gave up on it, to check for
         // a correlation with a round-number wall-clock deadline (grpc-core's own deadline_filter
         // is wall-clock-based, not a fixed retry count).
         std::optional<std::chrono::steady_clock::time_point> connect_success_time;
-        // [Nextendo] Set by EventFd(). Lets Poll() recognize a self-pipe wakeup fd (see
+        // [Online] Set by EventFd(). Lets Poll() recognize a self-pipe wakeup fd (see
         // sockets.h's SetBsdDeferralEvent) and lets SendImpl() know a Write() to this fd is a
         // completion signal another thread's deferred Poll() may be waiting on.
         bool is_eventfd = false;
@@ -212,7 +212,7 @@ private:
     void Close(HLERequestContext& ctx);
     void DuplicateSocket(HLERequestContext& ctx);
     void EventFd(HLERequestContext& ctx);
-    // [Nextendo] Real implementations (Eden registered these as nullptr).
+    // [Online] Real implementations (Eden registered these as nullptr).
     void Sysctl(HLERequestContext& ctx);
     void SendMMsg(HLERequestContext& ctx);
     void RecvMMsg(HLERequestContext& ctx);
@@ -226,23 +226,23 @@ private:
     std::pair<s32, Network::Errno> SelectWait(
         std::vector<Network::PollFD>& host_pollfds, const std::vector<s32>& polled_fds,
         const std::vector<std::shared_ptr<Network::SocketBase>>& held_sockets, s32 timeout);
-    // [Nextendo] True if any fd in this poll's set was created by EventFd(). See Poll()'s
+    // [Online] True if any fd in this poll's set was created by EventFd(). See Poll()'s
     // definition and sockets.h's SetBsdDeferralEvent declaration comment.
     bool PollSetIncludesEventFd(std::span<const u8> read_buffer, s32 nfds) const;
     // Same for Select()'s fd_set masks.
     bool SelectSetIncludesEventFd(std::span<const u8> read_in, std::span<const u8> write_in,
                                   std::span<const u8> error_in);
 
-    // [Nextendo] Snapshot of a deferred Poll()'s pollfd bytes, keyed by the HLERequestContext
+    // [Online] Snapshot of a deferred Poll()'s pollfd bytes, keyed by the HLERequestContext
     // this specific request is riding on. ctx.ReadBuffer() re-reads live guest memory at the
     // buffer descriptor's address every time it's called, including on a deferred poll's later
     // re-check -- but that guest memory is the session's shared pointer-buffer region, which an
     // unrelated bsd IPC call can (and does) reuse for its own buffer before the re-check fires.
     // Without a snapshot, the re-check silently reparses whatever that other call left there as
-    // if it were still this poll's fd list. Matches Ryujinx-Nextendo's own fix for this exact
+    // if it were still this poll's fd list. Matches Ryujinx-Online's own fix for this exact
     // bug (ServerBase.cs's DeferredPoll.InputSnapshot).
     //
-    // [Nextendo] `deadline` makes this cover ANY nonzero timeout (matching Ryujinx-Nextendo's own
+    // [Online] `deadline` makes this cover ANY nonzero timeout (matching Ryujinx-Online's own
     // `timeout != 0` condition in IClient.cs), not just an infinite one -- deferring a bounded
     // wait is only safe because the re-check path (below) now honors this deadline directly
     // instead of waiting on the KEvent forever, so a title's own timeout still fires on time.
@@ -287,7 +287,7 @@ private:
     void BuildErrnoResponse(HLERequestContext& ctx, Errno bsd_errno) const noexcept;
 
     static inline std::array<std::optional<FileDescriptor>, MAX_FD> file_descriptors{};
-    // [Nextendo] Guards file_descriptors against a concurrent Close() while Select() polls.
+    // [Online] Guards file_descriptors against a concurrent Close() while Select() polls.
     // Static because file_descriptors is shared by every BSD instance.
     static inline std::mutex fd_table_mutex;
 

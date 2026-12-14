@@ -11,9 +11,9 @@ namespace Core {
 class System;
 }
 
-// Cloud save sync against the Nextendo account server (mirrors NextendoSaveSync.cs). Requires a
-// linked account and a title in Nextendo::CompatibleTitles. Best-effort: failures are logged.
-namespace Nextendo::SaveSync {
+// Cloud save sync against the Online account server (mirrors OnlineSaveSync.cs). Requires a
+// linked account and a title in Online::CompatibleTitles. Best-effort: failures are logged.
+namespace Online::SaveSync {
 
 // Blocking. force skips the no-overwrite check (manual "Download from Cloud").
 void Pull(Core::System& system, u64 title_id, bool force = false);
@@ -24,4 +24,4 @@ std::vector<u8> CaptureForPush(Core::System& system, u64 title_id);
 // The network step for a zip from CaptureForPush -- call from a detached thread.
 void UploadCaptured(u64 title_id, std::vector<u8> zip_bytes);
 
-} // namespace Nextendo::SaveSync
+} // namespace Online::SaveSync

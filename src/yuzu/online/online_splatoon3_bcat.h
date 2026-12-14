@@ -17,7 +17,7 @@
 
 #include "yuzu/online/online_zip.h"
 
-namespace Nextendo::Splatoon3Bcat {
+namespace Online::Splatoon3Bcat {
 inline constexpr unsigned long long TitleId = 0x0100C2500FC20000ULL;
 inline constexpr std::array<std::string_view, 4> Regions{
     "ap-default", "eu-default", "jp-default", "us-default"};
@@ -49,7 +49,7 @@ inline bool Install(std::span<const unsigned char> bytes, const std::filesystem:
     if (bytes.empty() || bytes.size() > MaxSize) {
         throw std::runtime_error("Invalid BCAT ZIP size");
     }
-    const auto entries = Nextendo::Zip::ReadAll(bytes, MaxSize, 512);
+    const auto entries = Online::Zip::ReadAll(bytes, MaxSize, 512);
     std::map<std::string, std::vector<unsigned char>> contents;
     for (const auto& entry : entries) {
         if (entry.symlink || entry.encrypted) {
@@ -141,4 +141,4 @@ inline bool Install(std::span<const unsigned char> bytes, const std::filesystem:
     }
     return true;
 }
-} // namespace Nextendo::Splatoon3Bcat
+} // namespace Online::Splatoon3Bcat

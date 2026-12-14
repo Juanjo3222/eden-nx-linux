@@ -7,7 +7,7 @@
 #include <span>
 #include <string_view>
 
-namespace Loader::NextendoJd22 {
+namespace Loader::OnlineJd22 {
 struct Record {
     size_t offset;
     std::span<const uint8_t> data;
@@ -347,4 +347,4 @@ inline bool Apply(uint64_t title, std::string_view build, std::string_view modul
         std::copy(r.data.begin(), r.data.end(), program.begin() + r.offset);
     return true;
 }
-} // namespace Loader::NextendoJd22
+} // namespace Loader::OnlineJd22

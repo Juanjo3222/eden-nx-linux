@@ -14,7 +14,7 @@
 
 // Client of the Online account server (platform-api). Every call blocks: run them off the UI
 // thread. Calls for features the server does not offer yet return at once, without any request.
-namespace WebService::NextendoApi {
+namespace WebService::OnlineApi {
 
 // What the server offers today. The UI hides what is false, and the matching calls below answer
 // "not available" without touching the network.
@@ -74,7 +74,7 @@ struct OnlineStatus {
     bool suspended_indefinitely = false;
 };
 
-// The API base url. NEXTENDO_API overrides it; only https on the official host or loopback is
+// The API base url. ONLINE_API overrides it; only https on the official host or loopback is
 // accepted, because these requests carry the account token.
 std::string BaseUrl();
 
@@ -327,4 +327,4 @@ std::optional<int> PingBackend();
 // (1 s resolution), or nullopt when the server can't be reached.
 std::optional<s64> FetchServerTimeSkewSeconds();
 
-} // namespace WebService::NextendoApi
+} // namespace WebService::OnlineApi

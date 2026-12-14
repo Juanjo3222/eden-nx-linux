@@ -9,7 +9,7 @@
 #include "common/logging.h"
 #include "core/loader/online_pvzbfn_patch.h"
 
-namespace Loader::NextendoPvZBfNPatch {
+namespace Loader::OnlinePvZBfNPatch {
 
 namespace {
 
@@ -28,7 +28,7 @@ constexpr std::array<Build, 2> kBuilds{{
 constexpr std::array<u8, 16> kEaModulusPrefix{{0xC9, 0x36, 0xA7, 0xB2, 0xE8, 0x42, 0xDA, 0x80,
                                                0xD5, 0x00, 0x89, 0x1E, 0xE6, 0xF2, 0xBA, 0x0F}};
 
-constexpr std::array<u8, 256> kNextendoModulus{{
+constexpr std::array<u8, 256> kOnlineModulus{{
     0x93, 0xB5, 0xC1, 0x43, 0xA5, 0xD0, 0x14, 0x30, 0x33, 0xB1, 0xBD, 0x12, 0x7D, 0xB0, 0x9F, 0xDC,
     0xD4, 0x73, 0xE8, 0x0C, 0x07, 0x60, 0x79, 0xBA, 0x8C, 0x02, 0xF2, 0x28, 0xF3, 0x76, 0x51, 0xD9,
     0x76, 0x0B, 0x3A, 0xA9, 0xFA, 0xE3, 0x05, 0x88, 0xEE, 0x0C, 0xB7, 0x17, 0xF8, 0x6E, 0x3B, 0xD5,
@@ -62,14 +62,14 @@ std::vector<u8> ApplyIfMatch(u64 title_id, const std::array<u8, 0x20>& build_id,
         return nso;
     }
     const std::size_t offset = kNsoHeaderSize + build->modulus_offset;
-    if (nso.size() < offset + kNextendoModulus.size() ||
+    if (nso.size() < offset + kOnlineModulus.size() ||
         !std::equal(kEaModulusPrefix.begin(), kEaModulusPrefix.end(), nso.begin() + offset)) {
-        LOG_ERROR(Loader, "[Nextendo] PvZ BfN: CA entry not found, trust patch skipped");
+        LOG_ERROR(Loader, "[Online] PvZ BfN: CA entry not found, trust patch skipped");
         return nso;
     }
-    std::memcpy(nso.data() + offset, kNextendoModulus.data(), kNextendoModulus.size());
-    LOG_INFO(Loader, "[Nextendo] PvZ BfN: built-in CA trust patch applied");
+    std::memcpy(nso.data() + offset, kOnlineModulus.data(), kOnlineModulus.size());
+    LOG_INFO(Loader, "[Online] PvZ BfN: built-in CA trust patch applied");
     return nso;
 }
 
-} // namespace Loader::NextendoPvZBfNPatch
+} // namespace Loader::OnlinePvZBfNPatch

@@ -8,15 +8,15 @@
 
 #include "common/common_types.h"
 
-namespace Common::NextendoAvatar {
+namespace Common::OnlineAvatar {
 
-// The logged-in account's profile picture, as last fetched from the Nextendo account service.
+// The logged-in account's profile picture, as last fetched from the Online account service.
 // Written by the Qt profile widget's periodic refresh, read by the acc service so the emulated
-// console's own profile image matches the linked Nextendo account.
+// console's own profile image matches the linked Online account.
 
 void SetSelfJPEGBase64(std::string_view base64_jpeg);
 
 // Decoded JPEG bytes, or empty if nothing has been fetched yet.
 std::vector<u8> GetSelfJPEG();
 
-} // namespace Common::NextendoAvatar
+} // namespace Common::OnlineAvatar

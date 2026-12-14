@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright 2026 citron Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// [Nextendo] Island backup of Animal Crossing: New Horizons: the logic without IPC nor network
-// (zip, fingerprint, olsc state, restore). Port of NextendoIslandSync.cs (Ryujinx-Nextendo 1.9.9).
+// [Online] Island backup of Animal Crossing: New Horizons: the logic without IPC nor network
+// (zip, fingerprint, olsc state, restore). Port of OnlineIslandSync.cs (Ryujinx-Online 1.9.9).
 
 #include "core/hle/service/olsc/online_island.h"
 
@@ -23,7 +23,7 @@
 
 #include "common/fs/path_util.h"
 
-namespace Service::OLSC::NextendoIsland {
+namespace Service::OLSC::OnlineIsland {
 
 namespace fs = std::filesystem;
 
@@ -892,4 +892,4 @@ std::string LastUserKey(u64 title_id) {
     return it->value(fmt::format("{:016x}", title_id), std::string{});
 }
 
-} // namespace Service::OLSC::NextendoIsland
+} // namespace Service::OLSC::OnlineIsland

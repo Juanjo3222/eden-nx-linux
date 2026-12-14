@@ -24,7 +24,7 @@ class QPlainTextEdit;
 class QPushButton;
 class QStackedWidget;
 class QVBoxLayout;
-class NextendoController;
+class OnlineController;
 class OnlineLinkDots;
 
 namespace Core {
@@ -34,7 +34,7 @@ class System;
 // The Online window: sign in, friends, requests, adding friends and the player's profile.
 // It follows the website's look (dark, quiet surfaces, white pill buttons, violet accent) so the
 // emulator and the site feel like one product.
-class NextendoAccountDialog : public QDialog {
+class OnlineAccountDialog : public QDialog {
     Q_OBJECT
 
 public:
@@ -44,9 +44,9 @@ public:
     static constexpr int kAddFriendPage = 2;
     static constexpr int kProfilePage = 3;
 
-    explicit NextendoAccountDialog(NextendoController* controller, Core::System& system,
+    explicit OnlineAccountDialog(OnlineController* controller, Core::System& system,
                                    QWidget* parent = nullptr, int initial_page = kHomePage);
-    ~NextendoAccountDialog() override;
+    ~OnlineAccountDialog() override;
 
     void ShowPage(int page);
 
@@ -77,7 +77,7 @@ private:
 
     // Add friend
     void LookupPlayer();
-    void ShowPreview(const WebService::NextendoApi::PlayerCard& card);
+    void ShowPreview(const WebService::OnlineApi::PlayerCard& card);
     void SendRequestToPreview();
 
     // Profile
@@ -91,13 +91,13 @@ private:
     // Helpers
     void RunAsync(std::function<std::string()> task,
                   std::function<void(const QString& error)> done);
-    QPixmap AvatarFor(const WebService::NextendoApi::Friend& person, int size);
-    QWidget* MakeRequestRow(const WebService::NextendoApi::Friend& person, bool incoming);
+    QPixmap AvatarFor(const WebService::OnlineApi::Friend& person, int size);
+    QWidget* MakeRequestRow(const WebService::OnlineApi::Friend& person, bool incoming);
     void OpenProfileOnWebsite(const QString& username);
     void OpenWebsite(const QString& path);
     void SignOut();
 
-    NextendoController* controller;
+    OnlineController* controller;
     Core::System& system;
 
     QStackedWidget* root = nullptr;
@@ -150,7 +150,7 @@ private:
     QLabel* preview_code = nullptr;
     QLabel* preview_bio = nullptr;
     QPushButton* preview_action = nullptr;
-    WebService::NextendoApi::PlayerCard preview;
+    WebService::OnlineApi::PlayerCard preview;
     QLabel* own_code = nullptr;
 
     // Profile

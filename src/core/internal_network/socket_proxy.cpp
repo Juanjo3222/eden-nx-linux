@@ -273,7 +273,7 @@ Errno ProxySocket::SetBroadcast(bool enable) {
     return SetSockOpt<u32>(fd, SO_BROADCAST, enable ? 1 : 0);
 }
 
-// [Nextendo] SetSockOpt above is itself a no-op stub (ProxySocket has no real socket options to
+// [Online] SetSockOpt above is itself a no-op stub (ProxySocket has no real socket options to
 // set), so these just echo back what was last requested -- see GetReuseAddr's declaration
 // comment in internal_network/sockets.h for why that still matters: a title that verifies an
 // option right after setting it needs a plausible answer, not INVAL.

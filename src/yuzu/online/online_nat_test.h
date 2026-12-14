@@ -9,9 +9,9 @@
 //  - STUN (RFC 5389/5780) against public servers: the mapping behaviour (is the public port the
 //    same for every destination?) and the filtering behaviour (does the router let in packets
 //    from an address/port it never sent to?), which together give the NAT type;
-//  - the Nextendo NAT-check responders (the same nncs UDP protocol consoles use), which confirm
-//    the Nextendo servers are reachable over UDP from this network.
-namespace Nextendo::NatTest {
+//  - the Online NAT-check responders (the same nncs UDP protocol consoles use), which confirm
+//    the Online servers are reachable over UDP from this network.
+namespace Online::NatTest {
 
 enum class NatType {
     Blocked,              // no UDP reply at all
@@ -23,12 +23,12 @@ enum class NatType {
     Symmetric,            // mapping changes per destination
 };
 
-enum class NextendoReach { Reachable, Unreachable };
+enum class OnlineReach { Reachable, Unreachable };
 
 struct Result {
     NatType type = NatType::Blocked;
-    NextendoReach nextendo = NextendoReach::Unreachable;
-    bool nextendo_consistent_port = false; // nncs saw the same public port from both servers
+    OnlineReach online = OnlineReach::Unreachable;
+    bool online_consistent_port = false; // nncs saw the same public port from both servers
 };
 
 // Blocking (a few seconds); run on a worker thread.
@@ -37,4 +37,4 @@ Result Run();
 // Approximate Nintendo Switch NAT type letter for display ("A".."F").
 const char* SwitchLetter(NatType type);
 
-} // namespace Nextendo::NatTest
+} // namespace Online::NatTest

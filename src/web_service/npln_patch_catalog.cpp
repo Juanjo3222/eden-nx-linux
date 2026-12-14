@@ -56,7 +56,7 @@ std::int64_t Now() {
 }
 
 std::filesystem::path CachePath() {
-    return Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "nextendo-npln-patches" /
+    return Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "online-npln-patches" /
            "catalog-v1.json";
 }
 
@@ -78,10 +78,10 @@ void LoadVerifiedFile(const std::filesystem::path& path) {
         auto& state = Cache();
         std::scoped_lock lock(state.mutex);
         state.patches.Remember(manifest);
-        LOG_INFO(WebService, "[Nextendo] NPLN patch cache verified, revision {}{}",
+        LOG_INFO(WebService, "[Online] NPLN patch cache verified, revision {}{}",
                  manifest.revision, manifest.expires <= Now() ? " (refresh due)" : "");
     } catch (const std::exception& error) {
-        LOG_WARNING(WebService, "[Nextendo] NPLN patch cache rejected: {}", error.what());
+        LOG_WARNING(WebService, "[Online] NPLN patch cache rejected: {}", error.what());
     }
 }
 
@@ -98,7 +98,7 @@ void LoadCache() {
             }
         }
     } catch (const std::exception& error) {
-        LOG_WARNING(WebService, "[Nextendo] NPLN patch archive unavailable: {}", error.what());
+        LOG_WARNING(WebService, "[Online] NPLN patch archive unavailable: {}", error.what());
     }
 
     // Replay signed discovery history in revision order so partial lists preserve known titles.
@@ -117,7 +117,7 @@ void LoadCache() {
                     body.resize(static_cast<std::size_t>(input.gcount()));
                     indexes.push_back(VerifyTitleIndex(body, std::string(PublicKey), Now(), true));
                 } catch (const std::exception& error) {
-                    LOG_WARNING(WebService, "[Nextendo] NPLN title index cache rejected: {}",
+                    LOG_WARNING(WebService, "[Online] NPLN title index cache rejected: {}",
                                 error.what());
                 }
             }
@@ -128,7 +128,7 @@ void LoadCache() {
             Cache().index.Remember(index);
         }
     } catch (const std::exception& error) {
-        LOG_WARNING(WebService, "[Nextendo] NPLN title index archive unavailable: {}",
+        LOG_WARNING(WebService, "[Online] NPLN title index archive unavailable: {}",
                     error.what());
     }
 
@@ -171,10 +171,10 @@ void DownloadTitleIndex() {
         auto& state = Cache();
         std::call_once(state.initialized, LoadCache);
         // The Online server has no signed patch catalog yet: keep the verified local copy.
-        if (!NextendoApi::Features::Catalogs) {
+        if (!OnlineApi::Features::Catalogs) {
             return;
         }
-        httplib::Client client(NextendoApi::BaseUrl());
+        httplib::Client client(OnlineApi::BaseUrl());
         client.set_connection_timeout(5);
         client.set_read_timeout(5);
         client.set_write_timeout(5);
@@ -214,7 +214,7 @@ void DownloadTitleIndex() {
         if (response && response->status == 304 && !tag.empty() && body.empty() &&
             response->get_header_value("ETag") == tag) {
             LOG_INFO(WebService,
-                     "[Nextendo] NPLN title index unchanged; using verified local index");
+                     "[Online] NPLN title index unchanged; using verified local index");
             return;
         }
         if (!response || response->status != 200) {
@@ -231,21 +231,21 @@ void DownloadTitleIndex() {
                              ("revision-" + std::to_string(index.revision) + ".json"),
                          body);
         state.index = std::move(next);
-        LOG_INFO(WebService, "[Nextendo] NPLN title index verified, revision {}, {} titles",
+        LOG_INFO(WebService, "[Online] NPLN title index verified, revision {}, {} titles",
                  index.revision, index.titles.size());
     } catch (const std::exception& error) {
         LOG_WARNING(WebService,
-                    "[Nextendo] NPLN title index check failed; retaining verified index: {}",
+                    "[Online] NPLN title index check failed; retaining verified index: {}",
                     error.what());
     }
 }
 
 void Download(std::uint64_t title_id, const std::string& build_id) {
-    if (!NextendoApi::Features::Catalogs) {
+    if (!OnlineApi::Features::Catalogs) {
         return;
     }
     try {
-        httplib::Client client(NextendoApi::BaseUrl());
+        httplib::Client client(OnlineApi::BaseUrl());
         client.set_connection_timeout(5);
         client.set_read_timeout(5);
         client.set_write_timeout(5);
@@ -288,7 +288,7 @@ void Download(std::uint64_t title_id, const std::string& build_id) {
 
         if (response && response->status == 304 && !tag.empty() &&
             response->get_header_value("ETag") == tag) {
-            LOG_INFO(WebService, "[Nextendo] NPLN patch unchanged; using verified local copy ({})",
+            LOG_INFO(WebService, "[Online] NPLN patch unchanged; using verified local copy ({})",
                      TargetName(title_id, build_id));
             return;
         }
@@ -310,15 +310,15 @@ void Download(std::uint64_t title_id, const std::string& build_id) {
         try {
             SaveCache(body, manifest.revision, TargetName(title_id, build_id));
         } catch (const std::exception& error) {
-            LOG_WARNING(WebService, "[Nextendo] NPLN patch cache write failed: {}", error.what());
+            LOG_WARNING(WebService, "[Online] NPLN patch cache write failed: {}", error.what());
         }
         state.patches.Remember(manifest);
         LOG_INFO(WebService,
-                 "[Nextendo] NPLN patch {} v{} downloaded and verified for build {}",
+                 "[Online] NPLN patch {} v{} downloaded and verified for build {}",
                  manifest.patches[0].id, manifest.patches[0].version, build_id);
     } catch (const std::exception& error) {
         LOG_WARNING(WebService,
-                    "[Nextendo] NPLN patch catalog refresh failed; retaining verified patches: {}",
+                    "[Online] NPLN patch catalog refresh failed; retaining verified patches: {}",
                     error.what());
     }
 }
@@ -379,7 +379,7 @@ void PrepareForGame(std::uint64_t title_id, const std::string& build_id) {
         return;
     }
     if (build_id.size() != 64 || build_id.find_first_not_of("0123456789ABCDEF") != std::string::npos) {
-        LOG_WARNING(WebService, "[Nextendo] Cannot check patch: invalid main build ID");
+        LOG_WARNING(WebService, "[Online] Cannot check patch: invalid main build ID");
         return;
     }
     auto& state = Cache();
@@ -397,7 +397,7 @@ void PrepareForGame(std::uint64_t title_id, const std::string& build_id) {
         if (cached && cached->final) {
             state.patches.BeginGame(title_id);
             state.game_active = true;
-            LOG_INFO(WebService, "[Nextendo] NPLN patch {} is final; using verified local copy",
+            LOG_INFO(WebService, "[Online] NPLN patch {} is final; using verified local copy",
                      cached->id);
             return;
         }
@@ -432,7 +432,7 @@ void PrepareForGame(std::uint64_t title_id, const std::string& build_id) {
                 throw std::runtime_error("Cannot persist catalog check time");
             }
         } catch (const std::exception& error) {
-            LOG_WARNING(WebService, "[Nextendo] NPLN catalog check time not saved: {}",
+            LOG_WARNING(WebService, "[Online] NPLN catalog check time not saved: {}",
                         error.what());
         }
         Download(title_id, build_id);
@@ -441,7 +441,7 @@ void PrepareForGame(std::uint64_t title_id, const std::string& build_id) {
     std::scoped_lock lock(state.mutex);
     state.patches.BeginGame(title_id);
     state.game_active = true;
-    LOG_INFO(WebService, "[Nextendo] NPLN patches fixed for this game launch, catalog revision {}",
+    LOG_INFO(WebService, "[Online] NPLN patches fixed for this game launch, catalog revision {}",
              state.patches.LatestRevision());
 }
 
@@ -469,12 +469,12 @@ Lookup Find(std::uint64_t title_id, std::string_view build_id, std::string_view 
 
     Lookup result{true, patch->id, patch->version, {}};
     if (!patch->enabled) {
-        LOG_WARNING(WebService, "[Nextendo] NPLN patch {} withdrawn by signed catalog", patch->id);
+        LOG_WARNING(WebService, "[Online] NPLN patch {} withdrawn by signed catalog", patch->id);
         return result;
     }
     if (!CheckGuards(*patch, image)) {
         LOG_ERROR(WebService,
-                  "[Nextendo] NPLN patch {} rejected: original instructions do not match",
+                  "[Online] NPLN patch {} rejected: original instructions do not match",
                   patch->id);
         return result;
     }

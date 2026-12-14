@@ -17,7 +17,7 @@
 
 #include "core/hle/service/sockets/online_uch.h"
 
-namespace Service::Sockets::NextendoUch {
+namespace Service::Sockets::OnlineUch {
 
 namespace {
 
@@ -395,4 +395,4 @@ void ResponseObserver::Feed(std::span<const u8> bytes) {
     }
 }
 
-} // namespace Service::Sockets::NextendoUch
+} // namespace Service::Sockets::OnlineUch

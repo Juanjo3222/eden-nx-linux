@@ -5,7 +5,7 @@
 
 #include "common/online_nat.h"
 
-namespace Common::NextendoNat {
+namespace Common::OnlineNat {
 
 namespace {
 std::mutex g_mutex;
@@ -22,4 +22,4 @@ std::optional<std::array<u8, 4>> GetObservedExternalIp() {
     return g_external_ip;
 }
 
-} // namespace Common::NextendoNat
+} // namespace Common::OnlineNat

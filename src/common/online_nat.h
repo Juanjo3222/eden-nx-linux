@@ -10,9 +10,9 @@
 
 // This console's external IPv4, as observed from the nncs NAT-check reply. Used by
 // ssl/online_nat_rewrite.h to fix up outgoing station URLs.
-namespace Common::NextendoNat {
+namespace Common::OnlineNat {
 
 void SetObservedExternalIp(std::array<u8, 4> ip);
 std::optional<std::array<u8, 4>> GetObservedExternalIp();
 
-} // namespace Common::NextendoNat
+} // namespace Common::OnlineNat

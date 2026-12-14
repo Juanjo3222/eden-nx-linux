@@ -35,7 +35,7 @@ void ApplyCaCertPath(httplib::Client& client) {
 
 } // Anonymous namespace
 
-std::optional<std::string> FetchNextendoPopulationJson() {
+std::optional<std::string> FetchOnlinePopulationJson() {
     httplib::Client client{"https://raw.githubusercontent.com"};
     client.set_connection_timeout(10);
     client.set_read_timeout(10);

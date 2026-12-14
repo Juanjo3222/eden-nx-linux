@@ -17,9 +17,9 @@ namespace FileSys {
 namespace {
 
 bool ShouldSaveDataBeAutomaticallyCreated(SaveDataSpaceId space, const SaveDataAttribute& attr) {
-    // [Nextendo] SaveDataType::Bcat is auto-created on first open: a real console provisions
+    // [Online] SaveDataType::Bcat is auto-created on first open: a real console provisions
     // each title's BCAT delivery-cache storage at first launch, and Splatoon 3 retries forever
-    // against a missing one (see Ryujinx-Nextendo df268d0, EnsureApplicationBcatDeliveryCacheStorage).
+    // against a missing one (see Ryujinx-Online df268d0, EnsureApplicationBcatDeliveryCacheStorage).
     return attr.type == SaveDataType::Cache || attr.type == SaveDataType::Temporary ||
            attr.type == SaveDataType::Bcat ||
            (space == SaveDataSpaceId::User && ///< Normal Save Data -- Current Title & User
@@ -146,7 +146,7 @@ std::string SaveDataFactory::GetFullPath(ProgramId program_id, VirtualDir dir,
     case SaveDataType::Cache:
         return fmt::format("{}save/cache/{:016X}", out, title_id);
     case SaveDataType::Bcat:
-        // [Nextendo] Same location Citron uses for BCAT delivery-cache storage.
+        // [Online] Same location Citron uses for BCAT delivery-cache storage.
         return fmt::format("{}save/unknown_{:X}/{:016X}", out, static_cast<u8>(type), title_id);
     default:
         ASSERT_MSG(false, "Unrecognized SaveDataType: {:02X}", static_cast<u8>(type));

@@ -23,18 +23,18 @@ s64 Now() {
         .count();
 }
 
-bool Expired(const WebService::NextendoApi::GameInvitation& invite) {
+bool Expired(const WebService::OnlineApi::GameInvitation& invite) {
     return invite.expires_at != 0 && invite.expires_at <= Now();
 }
 
 struct Fetched {
-    WebService::NextendoApi::GameInvitationList list;
+    WebService::OnlineApi::GameInvitationList list;
     std::map<u64, std::string> avatars;
 };
 
 } // Anonymous namespace
 
-NextendoGameInvites::NextendoGameInvites(Core::System& system_, QObject* parent)
+OnlineGameInvites::OnlineGameInvites(Core::System& system_, QObject* parent)
     : QObject(parent), system{system_} {
     poll_timer.setInterval(10000);
     // Outside a game only the Friends page asks, so idle clients don't poll.
@@ -48,22 +48,22 @@ NextendoGameInvites::NextendoGameInvites(Core::System& system_, QObject* parent)
     poll_timer.start();
 }
 
-std::vector<NextendoGameInvites::Invite> NextendoGameInvites::Pending() const {
+std::vector<OnlineGameInvites::Invite> OnlineGameInvites::Pending() const {
     std::vector<Invite> out;
     std::copy_if(invites.begin(), invites.end(), std::back_inserter(out),
                  [](const Invite& invite) { return !Expired(invite); });
     return out;
 }
 
-QString NextendoGameInvites::Avatar(u64 pid) const {
+QString OnlineGameInvites::Avatar(u64 pid) const {
     const auto it = avatars.find(pid);
     return it == avatars.end() ? QString{} : QString::fromStdString(it->second);
 }
 
-void NextendoGameInvites::Refresh() {
-    if (fetching || !Common::NextendoAccount::IsLinked()) return;
+void OnlineGameInvites::Refresh() {
+    if (fetching || !Common::OnlineAccount::IsLinked()) return;
     fetching = true;
-    const auto gen = Common::NextendoAccount::GetGeneration();
+    const auto gen = Common::OnlineAccount::GetGeneration();
     std::set<u64> known;
     for (const auto& [pid, avatar] : avatars) known.insert(pid);
     auto* task = new QFutureWatcher<Fetched>(this);
@@ -71,7 +71,7 @@ void NextendoGameInvites::Refresh() {
         fetching = false;
         auto fetched = task->result();
         task->deleteLater();
-        if (!fetched.list.ok || gen != Common::NextendoAccount::GetGeneration()) return;
+        if (!fetched.list.ok || gen != Common::OnlineAccount::GetGeneration()) return;
         if (gen != generation) {
             generation = gen;
             seen.clear();
@@ -95,18 +95,18 @@ void NextendoGameInvites::Refresh() {
         emit Changed();
     });
     task->setFuture(QtConcurrent::run([known] {
-        Fetched out{WebService::NextendoApi::GetGameInvitations(), {}};
+        Fetched out{WebService::OnlineApi::GetGameInvitations(), {}};
         for (const auto& invite : out.list.invitations) {
             if (!known.contains(invite.sender_pid) && !out.avatars.contains(invite.sender_pid)) {
                 out.avatars[invite.sender_pid] =
-                    WebService::NextendoApi::GetAvatarByPid(invite.sender_pid);
+                    WebService::OnlineApi::GetAvatarByPid(invite.sender_pid);
             }
         }
         return out;
     }));
 }
 
-QString NextendoGameInvites::Accept(const QString& id) {
+QString OnlineGameInvites::Accept(const QString& id) {
     const auto it = std::find_if(invites.begin(), invites.end(), [&](const Invite& invite) {
         return invite.id == id.toStdString();
     });
@@ -141,18 +141,18 @@ QString NextendoGameInvites::Accept(const QString& id) {
     return {};
 }
 
-void NextendoGameInvites::Decline(const QString& id) {
+void OnlineGameInvites::Decline(const QString& id) {
     (void)QtConcurrent::run([id = id.toStdString()] {
-        return WebService::NextendoApi::DismissGameInvitation(id);
+        return WebService::OnlineApi::DismissGameInvitation(id);
     });
     Remove(id);
 }
 
-bool NextendoGameInvites::PruneExpired() {
+bool OnlineGameInvites::PruneExpired() {
     return std::erase_if(invites, Expired) > 0;
 }
 
-void NextendoGameInvites::Remove(const QString& id) {
+void OnlineGameInvites::Remove(const QString& id) {
     if (std::erase_if(invites, [&](const Invite& invite) { return invite.id == id.toStdString(); })) {
         emit Changed();
     }

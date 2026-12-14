@@ -14,21 +14,21 @@ class QPushButton;
 
 // Minimal in-window notification: one card at a time in the top-right corner of the main window,
 // queued, auto-hidden. Clicking the card emits clicked(); invites get Accept/Decline buttons.
-class NextendoToast : public QFrame {
+class OnlineToast : public QFrame {
     Q_OBJECT
 
 public:
     enum class Kind { Online, Offline, Request, RequestSent, GameInvite, Info };
 
-    explicit NextendoToast(QWidget* parent);
-    ~NextendoToast() override;
+    explicit OnlineToast(QWidget* parent);
+    ~OnlineToast() override;
 
     void Show(const QString& title, const QString& detail, Kind kind,
               const QPixmap& avatar = {});
     void ShowInvite(const QString& sender, const QString& detail, const QString& invite_id);
 
 signals:
-    void clicked(NextendoToast::Kind kind);
+    void clicked(OnlineToast::Kind kind);
     void inviteAnswered(QString invite_id, bool accepted);
 
 protected:

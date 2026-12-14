@@ -77,9 +77,9 @@ private:
     WebAppletVersion web_applet_version{};
     WebArgHeader web_arg_header{};
     WebArgInputTLVMap web_arg_input_tlv_map;
-    // [Nextendo] SharePostResult output TLV (0 = completed, 1 = cancelled); unset = not sent.
+    // [Online] SharePostResult output TLV (0 = completed, 1 = cancelled); unset = not sent.
     std::optional<u32> share_post_result;
-    // [Nextendo] PostServiceName / PostId sent with a completed post. The SDK copies both
+    // [Online] PostServiceName / PostId sent with a completed post. The SDK copies both
     // without a null check once the result is Completed, so they must always be present.
     std::string share_post_service_name;
     std::string share_post_id;

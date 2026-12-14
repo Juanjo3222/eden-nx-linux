@@ -73,9 +73,9 @@ std::string GetLastHostForIp(const std::string& ip) {
     return "";
 }
 
-// [Nextendo] See sfdnsres.h's declaration comment. Real bug this exists for (Splatoon 3,
-// confirmed via Ryujinx-Nextendo hitting the identical failure on the same guest binary):
-// its gRPC channel resolves a redirected Nextendo hostname correctly here, then later loses
+// [Online] See sfdnsres.h's declaration comment. Real bug this exists for (Splatoon 3,
+// confirmed via Ryujinx-Online hitting the identical failure on the same guest binary):
+// its gRPC channel resolves a redirected Online hostname correctly here, then later loses
 // that address in its own connection-establishment plumbing and calls connect() with a
 // zeroed IP -- but the SAME port it originally resolved for. Recording "port -> resolved IP"
 // at resolution time lets BSD::ConnectImpl recover the real address for that exact port.
@@ -113,21 +113,21 @@ static std::string GetConfiguredIp(const std::string& setting, const char* env_v
     return "127.0.0.1";
 }
 
-// [Nextendo] La redirection est-elle active ?
+// [Online] La redirection est-elle active ?
 //
-// Le reglage « enable_nextendo » n'existe QUE dans la facade Qt (src/citron/main.cpp) : la facade
+// Le reglage « enable_online » n'existe QUE dans la facade Qt (src/citron/main.cpp) : la facade
 // SDL (citron_cmd) ne le cable nulle part et le reecrit a sa valeur par defaut, false, au
 // demarrage. Mesure du 2026-08-25 : lance par citron-cmd, Splatoon 3 a resolu
 // « t-dce9377b-lp1.lp1.t.npln.srv.nintendo.net » vers 34.49.112.177 — le VRAI serveur de Nintendo —
-// alors que le fichier de configuration portait bien enable_nextendo=true.
+// alors que le fichier de configuration portait bien enable_online=true.
 //
 // On accepte donc aussi une activation par l'environnement, exactement comme GetConfiguredIp le
 // fait deja pour les deux adresses. Une valeur vide, « 0 », « false » ou « no » ne l'active pas.
-static bool RedirectionNextendoActive() {
-    if (Settings::values.enable_nextendo.GetValue()) {
+static bool RedirectionOnlineActive() {
+    if (Settings::values.enable_online.GetValue()) {
         return true;
     }
-    const char* env = std::getenv("NEXTENDO_ENABLE");
+    const char* env = std::getenv("ONLINE_ENABLE");
     if (env == nullptr || *env == '\0') {
         return false;
     }
@@ -135,35 +135,35 @@ static bool RedirectionNextendoActive() {
     return v != "0" && v != "false" && v != "no" && v != "off";
 }
 
-std::optional<Network::IPv4Address> GetNextendoServerAddress() {
-    if (!RedirectionNextendoActive()) {
+std::optional<Network::IPv4Address> GetOnlineServerAddress() {
+    if (!RedirectionOnlineActive()) {
         return std::nullopt;
     }
     Network::IPv4Address ip{};
     if (!Network::TryParseIPv4Literal(
-            GetConfiguredIp(Settings::values.nextendo_server_ip.GetValue(), "NEXTENDO_SERVER_IP"),
+            GetConfiguredIp(Settings::values.online_server_ip.GetValue(), "ONLINE_SERVER_IP"),
             ip)) {
         return std::nullopt;
     }
     return ip;
 }
 
-static std::optional<std::string> GetNextendoRedirectIp(const std::string& host, u64 program_id) {
-    if (!RedirectionNextendoActive()) {
+static std::optional<std::string> GetOnlineRedirectIp(const std::string& host, u64 program_id) {
+    if (!RedirectionOnlineActive()) {
         return std::nullopt;
     }
 
     const std::string server_ip =
-        GetConfiguredIp(Settings::values.nextendo_server_ip.GetValue(), "NEXTENDO_SERVER_IP");
+        GetConfiguredIp(Settings::values.online_server_ip.GetValue(), "ONLINE_SERVER_IP");
     const std::string nat_ip =
-        GetConfiguredIp(Settings::values.nextendo_nat_ip.GetValue(), "NEXTENDO_NAT_IP");
+        GetConfiguredIp(Settings::values.online_nat_ip.GetValue(), "ONLINE_NAT_IP");
 
     // Only PvZ BfN's Blaze hosts; other EA traffic and titles keep their normal DNS.
     constexpr u64 PvZBattleForNeighborville = 0x0100C56010FD8000ULL;
     if (program_id == PvZBattleForNeighborville &&
         (host == "spring18.gosredirector.ea.com" ||
          (host.starts_with("pvzgw3prodapp-") && host.ends_with(".ea.com")))) {
-        LOG_INFO(Service, "[Nextendo] Redirecting PVZ BFN Blaze host '{}' -> '{}'", host,
+        LOG_INFO(Service, "[Online] Redirecting PVZ BFN Blaze host '{}' -> '{}'", host,
                  server_ip);
         return server_ip;
     }
@@ -171,14 +171,14 @@ static std::optional<std::string> GetNextendoRedirectIp(const std::string& host,
     // Dragon Ball FighterZ signs in to Bandai Namco's own API before any NEX traffic.
     constexpr u64 DragonBallFighterZ = 0x0100A250097F0000ULL;
     if (program_id == DragonBallFighterZ && host == "dbf.channel.or.jp") {
-        LOG_INFO(Service, "[Nextendo] Redirecting DBFZ API host '{}' -> '{}'", host, server_ip);
+        LOG_INFO(Service, "[Online] Redirecting DBFZ API host '{}' -> '{}'", host, server_ip);
         return server_ip;
     }
 
     // Friday the 13th logs in to IllFonic's own REST backend right after NEX Register.
     constexpr u64 FridayThe13th = 0x010092A00C4B6000ULL;
     if (program_id == FridayThe13th && host == "nswitch.f13.illfonic.com") {
-        LOG_INFO(Service, "[Nextendo] Redirecting Friday the 13th backend '{}' -> '{}'", host,
+        LOG_INFO(Service, "[Online] Redirecting Friday the 13th backend '{}' -> '{}'", host,
                  server_ip);
         return server_ip;
     }
@@ -196,21 +196,21 @@ static std::optional<std::string> GetNextendoRedirectIp(const std::string& host,
 
     // Among Us signs in to Epic Online Services, then to Innersloth's account service, and finds
     // rooms through three regional matchmakers. api.epicgames.dev is shared with other Epic titles,
-    // so it is redirected only while Among Us runs; the Nextendo server forwards anything that is
+    // so it is redirected only while Among Us runs; the Online server forwards anything that is
     // not Among Us to the real Epic.
     constexpr u64 AmongUs = 0x0100B0C013912000ULL;
     if (program_id == AmongUs &&
         (host == "api.epicgames.dev" || host == "backend.innersloth.com" ||
          host == "matchmaker.among.us" || host == "matchmaker-eu.among.us" ||
          host == "matchmaker-as.among.us")) {
-        LOG_INFO(Service, "[Nextendo] Redirecting Among Us host '{}' -> '{}'", host, server_ip);
+        LOG_INFO(Service, "[Online] Redirecting Among Us host '{}' -> '{}'", host, server_ip);
         return server_ip;
     }
 
     // Guilty Gear -Strive- signs in to Epic Online Services at boot, then calls Arc System Works'
     // API and its two match servers when the player goes online. api.epicgames.dev is shared with
-    // other Epic titles, so it is redirected only while Strive runs. NEXTENDO_GGST_IP points the
-    // four hosts at a local test server without moving the rest of Nextendo.
+    // other Epic titles, so it is redirected only while Strive runs. ONLINE_GGST_IP points the
+    // four hosts at a local test server without moving the rest of Online.
     // 0100AB401F136000 is the analysed release (JP cartridge, update 1.08). The US, EU and Asian
     // IDs come from their DLC/listing IDs and are not checked against a binary yet.
     const bool is_guilty_gear_strive =
@@ -220,14 +220,14 @@ static std::optional<std::string> GetNextendoRedirectIp(const std::string& host,
         (host == "api.epicgames.dev" || host == "switch-ggst-game.guiltygear.com" ||
          host == "prod-switch-match-ggst-game.guiltygear.com" ||
          host == "prod-to3match-ggst-game.guiltygear.com")) {
-        const char* ggst_ip = std::getenv("NEXTENDO_GGST_IP");
+        const char* ggst_ip = std::getenv("ONLINE_GGST_IP");
         const std::string target = (ggst_ip && *ggst_ip) ? std::string{ggst_ip} : server_ip;
-        LOG_INFO(Service, "[Nextendo] Redirecting Guilty Gear Strive host '{}' -> '{}'", host,
+        LOG_INFO(Service, "[Online] Redirecting Guilty Gear Strive host '{}' -> '{}'", host,
                  target);
         return target;
     }
 
-    // Just Dance 2022: exact service hosts on the lab or deployed Nextendo server.
+    // Just Dance 2022: exact service hosts on the lab or deployed Online server.
     constexpr u64 JustDance2022 = 0x0100EA6014BB8000ULL;
     if (program_id == JustDance2022 &&
         (server_ip == "127.0.0.5" || server_ip == "38.7.24.63") &&
@@ -235,7 +235,7 @@ static std::optional<std::string> GetNextendoRedirectIp(const std::string& host,
          host == "public-ws-ubiservices.ubi.com" || host == "jd.ubisoft.com" ||
          host == "phonescoring.jd.ubisoft.com" ||
          host == "v2.phonescoring.jd.ubisoft.com")) {
-        LOG_INFO(Service, "[Nextendo] Redirecting Just Dance host '{}' -> '{}'",
+        LOG_INFO(Service, "[Online] Redirecting Just Dance host '{}' -> '{}'",
                  host, server_ip);
         return server_ip;
     }
@@ -244,25 +244,25 @@ static std::optional<std::string> GetNextendoRedirectIp(const std::string& host,
     // redirect is limited to that exact host while UNO runs; other Ubisoft titles are untouched.
     constexpr u64 Uno = 0x0100B6E012EBE000ULL;
     if (program_id == Uno && host == "public-ubiservices.ubi.com") {
-        LOG_INFO(Service, "[Nextendo] Redirecting UNO host '{}' -> '{}'", host, server_ip);
+        LOG_INFO(Service, "[Online] Redirecting UNO host '{}' -> '{}'", host, server_ip);
         return server_ip;
     }
 
     // Ultimate Chicken Horse: brainCloud RPC and its three regional allocation hosts, the same names
     // Prelude writes into the hosts file. Limited to the title so no other game is redirected.
-    if (NextendoUch::IsTitle(program_id) && NextendoUch::IsServiceHost(host)) {
-        LOG_INFO(Service, "[Nextendo] Redirecting UCH host '{}' -> '{}'", host, server_ip);
+    if (OnlineUch::IsTitle(program_id) && OnlineUch::IsServiceHost(host)) {
+        LOG_INFO(Service, "[Online] Redirecting UCH host '{}' -> '{}'", host, server_ip);
         return server_ip;
     }
 
     // SpeedRunners 2 signs in to brainCloud before it uses Photon for rooms. The brainCloud host is shared
     // with Ultimate Chicken Horse, so redirects apply only while SpeedRunners 2 runs and only for these
-    // exact hosts. Photon matchmaking and gameplay are served independently by Nextendo.
+    // exact hosts. Photon matchmaking and gameplay are served independently by Online.
     constexpr u64 SpeedRunners2 = 0x01004CC023582000ULL;
     if (program_id == SpeedRunners2 &&
         (host == "api.braincloudservers.com" || host == "ns.photonengine.io" ||
          host == "api.gameanalytics.com")) {
-        LOG_INFO(Service, "[Nextendo] Redirecting SpeedRunners 2 host '{}' -> '{}'", host, server_ip);
+        LOG_INFO(Service, "[Online] Redirecting SpeedRunners 2 host '{}' -> '{}'", host, server_ip);
         return server_ip;
     }
 
@@ -271,7 +271,7 @@ static std::optional<std::string> GetNextendoRedirectIp(const std::string& host,
     // runs. vortexbuffer.com, which the game also contacts, keeps resolving normally.
     constexpr u64 CryptOfTheNecroDancer = 0x0100CEA007D08000ULL;
     if (program_id == CryptOfTheNecroDancer && host == "api.braincloudservers.com") {
-        LOG_INFO(Service, "[Nextendo] Redirecting NecroDancer host '{}' -> '{}'", host, server_ip);
+        LOG_INFO(Service, "[Online] Redirecting NecroDancer host '{}' -> '{}'", host, server_ip);
         return server_ip;
     }
 
@@ -284,7 +284,7 @@ static std::optional<std::string> GetNextendoRedirectIp(const std::string& host,
     }
 
     if (host.starts_with("nncs2-") && host.ends_with(".n.n.srv.nintendo.net")) {
-        LOG_INFO(Service, "[Nextendo] Redirecting NAT check host '{}' -> '{}'", host, nat_ip);
+        LOG_INFO(Service, "[Online] Redirecting NAT check host '{}' -> '{}'", host, nat_ip);
         return nat_ip;
     }
 
@@ -292,7 +292,7 @@ static std::optional<std::string> GetNextendoRedirectIp(const std::string& host,
         host == "nintendo.com" || host.ends_with(".nintendo.com") ||
         host == "nintendowifi.net" || host.ends_with(".nintendowifi.net") ||
         host == "nintendo.co.jp" || host.ends_with(".nintendo.co.jp")) {
-        LOG_INFO(Service, "[Nextendo] Redirecting Nintendo host '{}' -> '{}'", host, server_ip);
+        LOG_INFO(Service, "[Online] Redirecting Nintendo host '{}' -> '{}'", host, server_ip);
         return server_ip;
     }
 
@@ -300,7 +300,7 @@ static std::optional<std::string> GetNextendoRedirectIp(const std::string& host,
     // Keep the redirect title-specific; other PlayFab games use different services.
     if (host == "83156.playfabapi.com" || host == "vex.minecraftservices.com" ||
         host == "s2s-vex.minecraftservices.com") {
-        LOG_INFO(Service, "[Nextendo] Redirecting Dungeons II host '{}' -> '{}'", host, server_ip);
+        LOG_INFO(Service, "[Online] Redirecting Dungeons II host '{}' -> '{}'", host, server_ip);
         return server_ip;
     }
     // Its Xbox Live sign-in (XAL) too, but only while Dungeons II runs: other titles may use
@@ -308,7 +308,7 @@ static std::optional<std::string> GetNextendoRedirectIp(const std::string& host,
     constexpr u64 DungeonsII = 0x0100A7C01B792000ULL;
     if (program_id == DungeonsII &&
         (host == "xboxlive.com" || host.ends_with(".xboxlive.com") || host == "login.live.com")) {
-        LOG_INFO(Service, "[Nextendo] Redirecting Dungeons II host '{}' -> '{}'", host, server_ip);
+        LOG_INFO(Service, "[Online] Redirecting Dungeons II host '{}' -> '{}'", host, server_ip);
         return server_ip;
     }
 
@@ -316,33 +316,33 @@ static std::optional<std::string> GetNextendoRedirectIp(const std::string& host,
     // services: auth over TLS, the lobby and NAT discovery on 3074, and the shared
     // stun.<region>.demonware.net responders.
     if (host == "demonware.net" || host.ends_with(".demonware.net")) {
-        LOG_INFO(Service, "[Nextendo] Redirecting Demonware host '{}' -> '{}'", host, server_ip);
+        LOG_INFO(Service, "[Online] Redirecting Demonware host '{}' -> '{}'", host, server_ip);
         return server_ip;
     }
 
     return std::nullopt;
 }
 
-// [Nextendo] Debug-only tap: redirects an "npln" host straight to a local TLS-terminating
-// proxy instead of production, for protocol inspection. Independent of enable_nextendo (this
-// isn't a Nextendo-server redirect, just a temporary debugging aid) -- unset by default, so it
-// never affects a normal run. NEXTENDO_S3_DEBUG_PROXY_IP=<ip> to enable.
+// [Online] Debug-only tap: redirects an "npln" host straight to a local TLS-terminating
+// proxy instead of production, for protocol inspection. Independent of enable_online (this
+// isn't a Online-server redirect, just a temporary debugging aid) -- unset by default, so it
+// never affects a normal run. ONLINE_S3_DEBUG_PROXY_IP=<ip> to enable.
 static std::optional<std::string> GetNplnDebugProxyIp(const std::string& host) {
     if (Common::ToLower(host).find("npln") == std::string::npos) {
         return std::nullopt;
     }
-    const char* env = std::getenv("NEXTENDO_S3_DEBUG_PROXY_IP");
+    const char* env = std::getenv("ONLINE_S3_DEBUG_PROXY_IP");
     if (!env || !*env) {
         return std::nullopt;
     }
-    LOG_INFO(Service, "[Nextendo] Redirecting npln host '{}' -> debug proxy '{}'", host, env);
+    LOG_INFO(Service, "[Online] Redirecting npln host '{}' -> debug proxy '{}'", host, env);
     return std::string(env);
 }
 
-// [Nextendo] Optional delay before the first "npln" host resolution, against a hypothesized
+// [Online] Optional delay before the first "npln" host resolution, against a hypothesized
 // startup deadlock. Disabled by default (max_wait_ms=0) -- unconfirmed benefit, and a nonzero
 // delay now blocks every other socket IPC call too (bsdsocket is single-threaded).
-// NEXTENDO_NPLN_DELAY_MS opts back into a fixed wait if ever needed.
+// ONLINE_NPLN_DELAY_MS opts back into a fixed wait if ever needed.
 static std::once_flag g_npln_delay_once;
 
 static void MaybeDelayNplnInit(const std::string& host) {
@@ -351,7 +351,7 @@ static void MaybeDelayNplnInit(const std::string& host) {
     }
     std::call_once(g_npln_delay_once, [] {
         int max_wait_ms = 0;
-        if (const char* env = std::getenv("NEXTENDO_NPLN_DELAY_MS"); env && *env) {
+        if (const char* env = std::getenv("ONLINE_NPLN_DELAY_MS"); env && *env) {
             try {
                 const int parsed = std::stoi(env);
                 if (parsed >= 0) {
@@ -366,21 +366,21 @@ static void MaybeDelayNplnInit(const std::string& host) {
         }
 
         LOG_INFO(Service,
-                 "[Nextendo] Holding the first npln host resolution until the JIT/shader-compile "
+                 "[Online] Holding the first npln host resolution until the JIT/shader-compile "
                  "burst settles before gRPC's connection setup starts ({} ms) (see "
                  "MaybeDelayNplnInit)",
                  max_wait_ms);
 
         std::this_thread::sleep_for(std::chrono::milliseconds(max_wait_ms));
 
-        LOG_INFO(Service, "[Nextendo] npln hold finished after {} ms", max_wait_ms);
+        LOG_INFO(Service, "[Online] npln hold finished after {} ms", max_wait_ms);
 
-        // [Nextendo][DIAG] Arm a short window during which any finite, non-trivial
+        // [Online][DIAG] Arm a short window during which any finite, non-trivial
         // WaitSynchronization timeout gets logged -- see online_deadline_watch.h. This is
         // trying to directly OBSERVE the game's gRPC call deadline (if it's implemented as a
         // timed kernel wait) rather than continuing to guess at it via static binary analysis.
-        Kernel::Svc::ArmNextendoDeadlineWatch(90000);
-        LOG_INFO(Service, "[Nextendo][DIAG] Deadline watch armed for 90000 ms");
+        Kernel::Svc::ArmOnlineDeadlineWatch(90000);
+        LOG_INFO(Service, "[Online][DIAG] Deadline watch armed for 90000 ms");
     });
 }
 
@@ -545,9 +545,9 @@ static std::pair<u32, GetAddrInfoError> GetHostByNameRequestImpl(HLERequestConte
     std::string host = Common::StringFromBuffer(host_buffer);
     // For now, ignore options, which are in input buffer 1 for GetHostByNameRequestWithOptions.
 
-    LOG_INFO(Service, "[Nextendo] DNS resolve (GetHostByName) requested: host={}", host);
+    LOG_INFO(Service, "[Online] DNS resolve (GetHostByName) requested: host={}", host);
 
-    // [Nextendo] See MaybeDelayNplnInit's declaration comment.
+    // [Online] See MaybeDelayNplnInit's declaration comment.
     MaybeDelayNplnInit(host);
 
     if (parameters.use_nsd_resolve || host.find('%') != std::string::npos) {
@@ -561,10 +561,10 @@ static std::pair<u32, GetAddrInfoError> GetHostByNameRequestImpl(HLERequestConte
         LOG_INFO(Service, "[sfdnsres] NSD resolved host to '{}'", host);
     }
 
-    // [Nextendo] A redirect takes priority over Eden's blocklist; the blocklist still applies
-    // to every host Nextendo does not redirect (and to everything when Nextendo is off).
+    // [Online] A redirect takes priority over Eden's blocklist; the blocklist still applies
+    // to every host Online does not redirect (and to everything when Online is off).
     std::string query_host = host;
-    auto redirect = GetNextendoRedirectIp(host, program_id);
+    auto redirect = GetOnlineRedirectIp(host, program_id);
     if (redirect.has_value()) {
         query_host = *redirect;
     } else if (IsBlockedHost(host)) {
@@ -653,9 +653,9 @@ static std::vector<u8> SerializeAddrInfo(const std::vector<Network::AddrInfo>& v
         // resolver walker that trusts sin_len -- and gRPC-based titles (Splatoon 3) that build
         // their own connect() sockaddr straight out of this buffer -- reads a zero-length
         // address off a sin_len of 0 and falls back to connecting to 0.0.0.0. Exactly matches
-        // Ryujinx-Nextendo's AddrInfo4.Length fix (was sizeof(Array4<byte>)=4, needed to be
+        // Ryujinx-Online's AddrInfo4.Length fix (was sizeof(Array4<byte>)=4, needed to be
         // sizeof(AddrInfo4)=16): sin_len must be the full sockaddr size, not folded away.
-        // [Nextendo]
+        // [Online]
         // Eden's guest SockAddrIn (sockets.h) is padded to 0x100 bytes, so use the real
         // 16-byte sockaddr_in size here instead of sizeof(SockAddrIn).
         Append<u8>(data, static_cast<u8>(SockAddrInWireSize));               // sin_len
@@ -701,12 +701,12 @@ static std::pair<u32, GetAddrInfoError> GetAddrInfoRequestImpl(HLERequestContext
     const auto host_buffer = ctx.ReadBuffer(0);
     std::string host = Common::StringFromBuffer(host_buffer);
 
-    LOG_INFO(Service, "[Nextendo] DNS resolve (GetAddrInfo) requested: host={}", host);
+    LOG_INFO(Service, "[Online] DNS resolve (GetAddrInfo) requested: host={}", host);
 
-    // [Nextendo] See MaybeDelayNplnInit's declaration comment.
+    // [Online] See MaybeDelayNplnInit's declaration comment.
     MaybeDelayNplnInit(host);
 
-    // [Nextendo] A literal IP has nothing to resolve -- return it as-is, before any of the
+    // [Online] A literal IP has nothing to resolve -- return it as-is, before any of the
     // redirect/blocklist/NSD-rewrite logic below, all of which exist to turn a HOSTNAME into
     // the right address and have no business touching an address that's already one. See
     // TryParseIPv4Literal's declaration comment in internal_network/network.h. Falling through
@@ -743,7 +743,7 @@ static std::pair<u32, GetAddrInfoError> GetAddrInfoRequestImpl(HLERequestContext
                 return {0, GetAddrInfoError::SERVICE};
             }
         }
-        LOG_DEBUG(Service, "[Nextendo] Host '{}' is already a literal address: returned as-is",
+        LOG_DEBUG(Service, "[Online] Host '{}' is already a literal address: returned as-is",
                   host);
         Network::AddrInfo entry{};
         entry.family = Network::Domain::INET;
@@ -754,7 +754,7 @@ static std::pair<u32, GetAddrInfoError> GetAddrInfoRequestImpl(HLERequestContext
         entry.addr.portno = literal_port;
         entry.canon_name = host;
 
-        // Deliberately no SetLastHostForIp here, matching Ryujinx-Nextendo's own fix -- a
+        // Deliberately no SetLastHostForIp here, matching Ryujinx-Online's own fix -- a
         // literal IP carries no hostname to record, and recording one would corrupt the
         // reverse lookup table (see GetLastHostForIp).
         const std::vector<u8> data = SerializeAddrInfo({entry}, host);
@@ -774,12 +774,12 @@ static std::pair<u32, GetAddrInfoError> GetAddrInfoRequestImpl(HLERequestContext
         LOG_INFO(Service, "[sfdnsres] NSD resolved host to '{}'", host);
     }
 
-    // [Nextendo] A redirect takes priority over Eden's blocklist; the blocklist still applies
-    // to every host Nextendo does not redirect (and to everything when Nextendo is off).
+    // [Online] A redirect takes priority over Eden's blocklist; the blocklist still applies
+    // to every host Online does not redirect (and to everything when Online is off).
     std::string query_host = host;
     auto redirect = GetNplnDebugProxyIp(host);
     if (!redirect.has_value()) {
-        redirect = GetNextendoRedirectIp(host, program_id);
+        redirect = GetOnlineRedirectIp(host, program_id);
     }
     if (redirect.has_value()) {
         query_host = *redirect;
@@ -796,14 +796,14 @@ static std::pair<u32, GetAddrInfoError> GetAddrInfoRequestImpl(HLERequestContext
     }
 
     if (redirect.has_value()) {
-        // [Nextendo] This query resolved a REDIRECT TARGET (a literal IP string), not the real
+        // [Online] This query resolved a REDIRECT TARGET (a literal IP string), not the real
         // host, so canon_name is empty or the numeric IP. gRPC-based titles (Splatoon 3) build
         // their HTTP/2 :authority header from it; force it back to the real host name.
         for (auto& addrinfo : res.value()) {
             addrinfo.canon_name = host;
         }
 
-        // [Nextendo] Port-keyed recovery for gRPC-based titles (Splatoon 3) that lose this
+        // [Online] Port-keyed recovery for gRPC-based titles (Splatoon 3) that lose this
         // resolved address later. See SetLastIpForPort's declaration comment in sfdnsres.h.
         std::optional<u16> service_port;
         if (service.has_value()) {

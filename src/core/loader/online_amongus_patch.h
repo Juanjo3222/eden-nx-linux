@@ -7,7 +7,7 @@
 
 #include "common/common_types.h"
 
-namespace Loader::NextendoAmongUsPatch {
+namespace Loader::OnlineAmongUsPatch {
 
 // Among Us makes its game connection over its own DTLS, which only accepts a certificate held by
 // Innersloth. Every online path takes the flag from ServerManager.get_UdpUseDtls(); this makes that
@@ -15,4 +15,4 @@ namespace Loader::NextendoAmongUsPatch {
 // code pattern and patched only when exactly one match exists. Takes [NSOHeader][segments].
 std::vector<u8> ApplyIfMatch(u64 title_id, std::vector<u8> nso);
 
-} // namespace Loader::NextendoAmongUsPatch
+} // namespace Loader::OnlineAmongUsPatch

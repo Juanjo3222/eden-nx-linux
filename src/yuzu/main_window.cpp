@@ -1100,8 +1100,8 @@ void MainWindow::InitializeWidgets() {
                                              ui->action_Show_Room, *QtCommon::system);
     multiplayer_state->setVisible(false);
 
-    // [Nextendo] Account controller, notifications, pending island uploads.
-    NextendoInitialize();
+    // [Online] Account controller, notifications, pending island uploads.
+    OnlineInitialize();
 
     // Create status bar
     message_label = new QLabel();
@@ -1692,8 +1692,8 @@ void MainWindow::ConnectMenuEvents() {
             &MultiplayerState::OnOpenNetworkRoom);
     connect(multiplayer_state, &MultiplayerState::SaveConfig, this, &MainWindow::OnSaveConfig);
 
-    // Nextendo
-    NextendoConnectMenu();
+    // Online
+    OnlineConnectMenu();
 
     // Tools
     connect_menu(ui->action_Launch_PhotoViewer, [this] {
@@ -1912,8 +1912,8 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
         return false;
     }
 
-    // [Nextendo] Online patches (NPLN) are resolved before any NSO is loaded.
-    NextendoPrepareOnlinePatches(filename, params);
+    // [Online] Online patches (NPLN) are resolved before any NSO is loaded.
+    OnlinePrepareOnlinePatches(filename, params);
 
     QtCommon::system->SetFilesystem(QtCommon::vfs);
 
@@ -1934,13 +1934,13 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
         std::make_unique<QtSoftwareKeyboard>(*this),         // Software Keyboard
         std::make_unique<QtWebBrowser>(*this),               // Web Browser
         nullptr,                                             // Net Connect
-        std::make_unique<QtFriendInvitation>(this),          // [Nextendo] Friend invitations
+        std::make_unique<QtFriendInvitation>(this),          // [Online] Friend invitations
     });
 
     /** firmware check */
 
     if (!QtCommon::Content::CheckGameFirmware(params.program_id)) {
-        NextendoLoadFailed();
+        OnlineLoadFailed();
         return false;
     }
 
@@ -2007,7 +2007,7 @@ bool MainWindow::LoadROM(const QString& filename, Service::AM::FrontendAppletPar
             }
             break;
         }
-        NextendoLoadFailed();
+        OnlineLoadFailed();
         return false;
     }
     current_game_path = filename;
@@ -2086,8 +2086,8 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     if (loader != nullptr) {
         loader->ReadProgramId(title_id);
     }
-    // [Nextendo] Splatoon 3 mod check, online schedule/BCAT refresh, cloud save pull.
-    if (!NextendoBeforeBoot(title_id)) {
+    // [Online] Splatoon 3 mod check, online schedule/BCAT refresh, cloud save pull.
+    if (!OnlineBeforeBoot(title_id)) {
         return;
     }
 
@@ -2100,7 +2100,7 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
                                           ? Common::FS::PathToUTF8String(file_path.filename())
                                           : fmt::format("{:016X}", title_id);
         QtConfig per_game_config(config_file_name, Config::ConfigType::PerGameConfig);
-        NextendoApplyPerGameWorkarounds(title_id);
+        OnlineApplyPerGameWorkarounds(title_id);
         QtCommon::system->HIDCore().ReloadInputDevices();
         QtCommon::system->ApplySettings();
     }
@@ -2198,7 +2198,7 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
                      .toStdString();
     LOG_INFO(Frontend, "Booting game: {:016X} | {} | {}", title_id, title_name, title_version);
     const auto gpu_vendor = QtCommon::system->GPU().Renderer().GetDeviceVendor();
-    NextendoOnGameBooted(metadata.first != nullptr ? metadata.first->GetApplicationName()
+    OnlineOnGameBooted(metadata.first != nullptr ? metadata.first->GetApplicationName()
                                                    : title_name);
     UpdateWindowTitle(title_name, title_version, gpu_vendor);
 
@@ -2292,9 +2292,9 @@ void MainWindow::OnEmulationStopped() {
         emu_thread.reset();
     }
 
-    // [Nextendo] Play time to the account history, presence back to online, NPLN patches off,
+    // [Online] Play time to the account history, presence back to online, NPLN patches off,
     // cloud save upload, Animal Crossing island upload.
-    NextendoOnEmulationStopped();
+    OnlineOnEmulationStopped();
 
     if (shutdown_dialog) {
         shutdown_dialog->deleteLater();
@@ -3177,7 +3177,7 @@ void MainWindow::OnStartGame() {
 
     play_time_manager->SetProgramId(QtCommon::system->GetApplicationProcessProgramID());
     play_time_manager->Start();
-    NextendoOnStartGame();
+    OnlineOnStartGame();
 
     discord_rpc->Update();
     Common::FeralGamemode::Start();
@@ -4693,11 +4693,11 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     game_list->UnloadController();
 
     // Shutdown session if the emu thread is active...
-    NextendoOnClose();
+    OnlineOnClose();
     if (emu_thread != nullptr) {
         ShutdownGame();
     }
-    NextendoAfterShutdownOnClose();
+    OnlineAfterShutdownOnClose();
 
     render_window->close();
     multiplayer_state->Close();

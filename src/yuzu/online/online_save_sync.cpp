@@ -24,7 +24,7 @@
 #include "web_service/online_api.h"
 #endif
 
-namespace Nextendo::SaveSync {
+namespace Online::SaveSync {
 
 namespace {
 
@@ -38,11 +38,11 @@ FileSys::VirtualDir TitleSaveDirectory(Core::System& system, u64 title_id) {
 }
 
 bool IsEligible(u64 title_id) {
-    // [Nextendo] The island of Animal Crossing: New Horizons is never synced here: the game backs
-    // it up itself through olsc:u (Service::OLSC::NextendoIsland), one island per account.
-    return !Service::OLSC::NextendoIsland::IsStrict(title_id) &&
-           Nextendo::CompatibleTitles::Table().count(title_id) != 0 &&
-           Common::NextendoAccount::IsLinked();
+    // [Online] The island of Animal Crossing: New Horizons is never synced here: the game backs
+    // it up itself through olsc:u (Service::OLSC::OnlineIsland), one island per account.
+    return !Service::OLSC::OnlineIsland::IsStrict(title_id) &&
+           Online::CompatibleTitles::Table().count(title_id) != 0 &&
+           Common::OnlineAccount::IsLinked();
 }
 
 [[maybe_unused]] bool HasLocalContent(const FileSys::VirtualDir& dir) {
@@ -89,22 +89,22 @@ void Pull(Core::System& system, u64 title_id, bool force) {
         return;
     }
     if (!force && HasLocalContent(save_dir)) {
-        LOG_INFO(Frontend, "Nextendo save pull {:016X}: local save present -> kept (no overwrite)",
+        LOG_INFO(Frontend, "Online save pull {:016X}: local save present -> kept (no overwrite)",
                  title_id);
         return;
     }
 
-    const auto zip = WebService::NextendoApi::PullSave(fmt::format("{:016x}", title_id));
+    const auto zip = WebService::OnlineApi::PullSave(fmt::format("{:016x}", title_id));
     if (!zip || zip->empty()) {
         return;
     }
 
     const std::string full_path = save_dir->GetFullPath();
     const std::filesystem::path dest{std::u8string(full_path.begin(), full_path.end())};
-    if (Nextendo::Zip::ExtractToDirectory(*zip, dest)) {
-        LOG_INFO(Frontend, "Nextendo save pull {:016X}: applied ({} B)", title_id, zip->size());
+    if (Online::Zip::ExtractToDirectory(*zip, dest)) {
+        LOG_INFO(Frontend, "Online save pull {:016X}: applied ({} B)", title_id, zip->size());
     } else {
-        LOG_WARNING(Frontend, "Nextendo save pull {:016X}: could not extract the cloud save",
+        LOG_WARNING(Frontend, "Online save pull {:016X}: could not extract the cloud save",
                     title_id);
     }
 #else
@@ -127,7 +127,7 @@ std::vector<u8> CaptureForPush(Core::System& system, u64 title_id) {
     if (files.empty()) {
         return {};
     }
-    auto zip = Nextendo::Zip::Create(files);
+    auto zip = Online::Zip::Create(files);
     return std::vector<u8>(zip.begin(), zip.end());
 }
 
@@ -137,11 +137,11 @@ void UploadCaptured(u64 title_id, std::vector<u8> zip_bytes) {
         return;
     }
     const std::string error =
-        WebService::NextendoApi::PushSave(fmt::format("{:016x}", title_id), zip_bytes);
+        WebService::OnlineApi::PushSave(fmt::format("{:016x}", title_id), zip_bytes);
     if (!error.empty()) {
-        LOG_WARNING(Frontend, "Nextendo save push {:016X} failed: {}", title_id, error);
+        LOG_WARNING(Frontend, "Online save push {:016X} failed: {}", title_id, error);
     } else {
-        LOG_INFO(Frontend, "Nextendo save push {:016X}: {} B", title_id, zip_bytes.size());
+        LOG_INFO(Frontend, "Online save push {:016X}: {} B", title_id, zip_bytes.size());
     }
 #else
     (void)title_id;
@@ -149,4 +149,4 @@ void UploadCaptured(u64 title_id, std::vector<u8> zip_bytes) {
 #endif
 }
 
-} // namespace Nextendo::SaveSync
+} // namespace Online::SaveSync

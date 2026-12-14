@@ -9,8 +9,8 @@
 
 namespace Service::Account {
 
-// [Nextendo] The NSA (NetworkServiceAccountId) the linked account has on a real Switch: its
-// baasUserID (16 hex digits), served by the Nextendo site on /api/me ("nsa"). It is the id the
+// [Online] The NSA (NetworkServiceAccountId) the linked account has on a real Switch: its
+// baasUserID (16 hex digits), served by the Online site on /api/me ("nsa"). It is the id the
 // account's Switch friends know it by (nx-account friendId) and its emulator friends receive
 // ("nsa" in /api/friends).
 //
@@ -20,8 +20,8 @@ namespace Service::Account {
 // baasUserID and lists its friends by baasUserID; emulators announced the pid and listed friends
 // by pid, so a Switch and an emulator never saw each other as friends. In that title, citron now
 // announces the baasUserID and lists its friends by their "nsa", like a Switch (and like
-// Ryujinx-Nextendo). Unknown baasUserID (older site, unreachable): pid everywhere, as before.
-// NEXTENDO_NSA_BAAS=0 turns it off.
+// Ryujinx-Online). Unknown baasUserID (older site, unreachable): pid everywhere, as before.
+// ONLINE_NSA_BAAS=0 turns it off.
 
 constexpr u64 AcnhProgramId = 0x01006F8002326000ULL;
 

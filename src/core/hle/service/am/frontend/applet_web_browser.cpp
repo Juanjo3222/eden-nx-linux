@@ -312,7 +312,7 @@ void ExtractSharedFonts(Core::System& system) {
 }
 
 
-// [Nextendo] Diagnostic for the Share applet (Splatoon 2 plaza posts): saves the raw input
+// [Online] Diagnostic for the Share applet (Splatoon 2 plaza posts): saves the raw input
 // arguments, logs every TLV and copies the screenshot the game captured just before, so the
 // server-side post format can be built from what the game actually sends.
 void DumpShareArguments(std::span<const u8> web_arg, const WebArgInputTLVMap& tlvs,
@@ -341,7 +341,7 @@ void DumpShareArguments(std::span<const u8> web_arg, const WebArgInputTLVMap& tl
         const std::string line = fmt::format("TLV 0x{:02X} size={} hex={} ascii={}",
                                              static_cast<u16>(type), data.size(), hex, ascii);
         txt << line << '\n';
-        LOG_INFO(Service_AM, "[Nextendo][Share] {}",
+        LOG_INFO(Service_AM, "[Online][Share] {}",
                  line.size() > 400 ? line.substr(0, 400) + "..." : line);
     }
     // The screenshot the game saved right before opening the applet.
@@ -358,7 +358,7 @@ void DumpShareArguments(std::span<const u8> web_arg, const WebArgInputTLVMap& tl
     if (!newest.empty() && fs::file_time_type::clock::now() - newest_time < std::chrono::seconds(30)) {
         fs::copy_file(newest, dir / newest.filename(), fs::copy_options::overwrite_existing, ec);
     }
-    LOG_INFO(Service_AM, "[Nextendo][Share] {} TLVs dumped to {}", tlvs.size(),
+    LOG_INFO(Service_AM, "[Online][Share] {} TLVs dumped to {}", tlvs.size(),
              Common::FS::PathToUTF8String(dir));
 }
 
@@ -457,7 +457,7 @@ void WebBrowser::Execute() {
         return;
     }
 
-    // [Nextendo] Share posts (Splatoon 2 plaza) need no web view; handle them even when the web
+    // [Online] Share posts (Splatoon 2 plaza) need no web view; handle them even when the web
     // applet is disabled.
     if (web_arg_header.shim_kind == ShimKind::Share) {
         ExecuteShare();
@@ -517,7 +517,7 @@ void WebBrowser::ExtractOfflineRomFS() {
 
 void WebBrowser::WebBrowserExit(WebExitReason exit_reason, std::string last_url) {
     const bool use_tlv_output =
-        // [Nextendo] Share always: nn::web::ShowSharePage aborts unless it pops exactly 0x2000 bytes.
+        // [Online] Share always: nn::web::ShowSharePage aborts unless it pops exactly 0x2000 bytes.
         (web_arg_header.shim_kind == ShimKind::Share) ||
         (web_arg_header.shim_kind == ShimKind::Web &&
          web_applet_version >= WebAppletVersion::Version524288) ||
@@ -779,7 +779,7 @@ void WebBrowser::ExecuteOffline() {
 
 void WebBrowser::ExecuteShare() {
 #ifdef ENABLE_WEB_SERVICE
-    if (!WebService::NextendoApi::Features::SharePosts) {
+    if (!WebService::OnlineApi::Features::SharePosts) {
         WebBrowserExit(WebExitReason::EndButtonPressed);
         return;
     }
@@ -800,7 +800,7 @@ void WebBrowser::ExecuteShare() {
     }
     if (image_path.empty() ||
         fs::file_time_type::clock::now() - newest_time > std::chrono::seconds(30)) {
-        LOG_WARNING(Service_AM, "[Nextendo][Share] No fresh album image to post; cancelling");
+        LOG_WARNING(Service_AM, "[Online][Share] No fresh album image to post; cancelling");
         WebBrowserExit(WebExitReason::EndButtonPressed);
         return;
     }
@@ -818,28 +818,28 @@ void WebBrowser::ExecuteShare() {
     }
     const auto title_id_hex = fmt::format("{:016X}", system.GetApplicationProcessProgramID());
 
-    const std::string error = WebService::NextendoApi::PushSharePost(title_id_hex, png, user_id_hex);
+    const std::string error = WebService::OnlineApi::PushSharePost(title_id_hex, png, user_id_hex);
     if (!error.empty()) {
-        LOG_WARNING(Service_AM, "[Nextendo][Share] Post upload failed: {}", error);
+        LOG_WARNING(Service_AM, "[Online][Share] Post upload failed: {}", error);
         WebBrowserExit(WebExitReason::EndButtonPressed);
         return;
     }
 
     // Which exit reason the game reads as "posted" is not documented; ExitRequested by default,
-    // overridable with NEXTENDO_SHARE_EXIT_REASON (0-7) to test others.
+    // overridable with ONLINE_SHARE_EXIT_REASON (0-7) to test others.
     auto reason = WebExitReason::ExitRequested;
-    if (const char* env = std::getenv("NEXTENDO_SHARE_EXIT_REASON"); env && *env) {
+    if (const char* env = std::getenv("ONLINE_SHARE_EXIT_REASON"); env && *env) {
         reason = static_cast<WebExitReason>(std::strtoul(env, nullptr, 10));
     }
     // libnx WebSharePostResult: 0 = Completed, 1 = Cancel. Overridable while confirming.
     share_post_result = 0;
-    if (const char* env = std::getenv("NEXTENDO_SHARE_POST_RESULT"); env && *env) {
+    if (const char* env = std::getenv("ONLINE_SHARE_POST_RESULT"); env && *env) {
         share_post_result = static_cast<u32>(std::strtoul(env, nullptr, 10));
     }
     // The game keeps these in its ShareId (service name: 15 chars max, post id: 255 max).
     share_post_service_name = "Online";
     share_post_id = Common::FS::PathToUTF8String(image_path.stem()).substr(0, 255);
-    LOG_INFO(Service_AM, "[Nextendo][Share] Posted {} ({} bytes) for {}; answering exit reason {}",
+    LOG_INFO(Service_AM, "[Online][Share] Posted {} ({} bytes) for {}; answering exit reason {}",
              Common::FS::PathToUTF8String(image_path.filename()), png.size(), title_id_hex,
              static_cast<u32>(reason));
     WebBrowserExit(reason);
@@ -879,7 +879,7 @@ void WebBrowser::ExecuteWifi() {
 }
 
 void WebBrowser::ExecuteLobby() {
-    // [Nextendo] NSO voice-chat lounge page; needs the phone app, so tell the player why.
+    // [Online] NSO voice-chat lounge page; needs the phone app, so tell the player why.
     LOG_WARNING(Service_AM, "(STUBBED) called, Lobby Applet is not implemented");
     if (const auto& error = system.GetFrontendAppletHolder().GetFrontendAppletSet().error) {
         error->ShowCustomErrorText(

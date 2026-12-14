@@ -67,10 +67,10 @@ static_assert(offsetof(FriendImpl, is_favourite) == 0x120);
 static_assert(offsetof(FriendImpl, is_valid) == 0x128);
 #pragma pack(pop)
 
-// [Nextendo] InGame never leaves "0" for a hosted private battle even once NAT resolution is
+// [Online] InGame never leaves "0" for a hosted private battle even once NAT resolution is
 // confirmed (online_nat_rewrite.h fixes the station data itself). Same-length in-place fix.
 bool FixupInGameFlag(std::string& app_field) {
-    if (!Common::NextendoNat::GetObservedExternalIp()) {
+    if (!Common::OnlineNat::GetObservedExternalIp()) {
         return false;
     }
 
@@ -110,7 +110,7 @@ bool FixupInGameFlag(std::string& app_field) {
     return true;
 }
 
-// [Nextendo] ARMS reports raw presence status 1 (Online) even while actively hosting/queued
+// [Online] ARMS reports raw presence status 1 (Online) even while actively hosting/queued
 // for a match, so friends never see it as OnlinePlay and the Friends List UI buckets them as
 // "online, nothing joinable" without ever reading JoinMode at all (confirmed by decompiling
 // the ARMS update binary: the friends-list categorization only inspects JoinMode when the
@@ -170,12 +170,12 @@ static_assert(offsetof(ProfileImpl, image_url) == 0x30);
 static_assert(offsetof(ProfileImpl, is_valid) == 0xD0);
 #pragma pack(pop)
 
-// Titles may ask by Nextendo pid or by BAAS account id.
-bool FriendMatchesId(const Common::NextendoFriends::Entry& entry, u64 id) {
+// Titles may ask by Online pid or by BAAS account id.
+bool FriendMatchesId(const Common::OnlineFriends::Entry& entry, u64 id) {
     return entry.pid == id || (entry.account_id != 0 && entry.account_id == id);
 }
 
-// [Nextendo] These NPLN titles name every friend by its NSA
+// [Online] These NPLN titles name every friend by its NSA
 // (nn::friends NetworkServiceAccountId). If the local friend: service advertises pids instead,
 // the two id spaces never intersect and the in-game friends screen stays empty -- even though
 // every UpdateFriendInfo call resolves. Gate it by title: other games (Mario Kart 8 and
@@ -200,7 +200,7 @@ bool IsUno(Core::System& system) {
 // `prefer_nsa` is the NPLN title override: friends use NSA regardless of platform.
 // In a title where every client announces the baasUserID (Animal Crossing: New Horizons, see
 // online_baas_nsa.h), every friend is listed by their "nsa" as well.
-u64 FriendAdvertisedId(const Common::NextendoFriends::Entry& entry, bool prefer_nsa) {
+u64 FriendAdvertisedId(const Common::OnlineFriends::Entry& entry, bool prefer_nsa) {
     if ((prefer_nsa || Service::Account::IsBaasNsaModeActive()) && entry.account_id != 0) {
         return entry.account_id;
     }
@@ -209,18 +209,18 @@ u64 FriendAdvertisedId(const Common::NextendoFriends::Entry& entry, bool prefer_
 
 // Local account, then friends, then any player's public name (a card may show a stranger).
 bool ResolveProfileName(u64 pid, std::string& out_name) {
-    if (Common::NextendoAccount::IsLinked() && Common::NextendoAccount::GetPid() == pid) {
-        out_name = Common::NextendoAccount::GetUsername();
+    if (Common::OnlineAccount::IsLinked() && Common::OnlineAccount::GetPid() == pid) {
+        out_name = Common::OnlineAccount::GetUsername();
         return true;
     }
-    const auto entries = Common::NextendoFriends::Get();
+    const auto entries = Common::OnlineFriends::Get();
     const auto it = std::find_if(entries.begin(), entries.end(),
                                   [pid](const auto& e) { return FriendMatchesId(e, pid); });
     if (it != entries.end()) {
         out_name = it->name;
         return true;
     }
-    out_name = Common::NextendoFriends::ResolveName(pid, 1500);
+    out_name = Common::OnlineFriends::ResolveName(pid, 1500);
     return !out_name.empty();
 }
 
@@ -237,7 +237,7 @@ std::optional<ProfileImpl> MakeProfile(u64 pid) {
     // Same avatar URL a console is given for this friend; a title rendering the profile fetches it.
     u64 account_id = 0;
     u64 owner_pid = pid;
-    const auto entries = Common::NextendoFriends::Get();
+    const auto entries = Common::OnlineFriends::Get();
     if (const auto it = std::find_if(entries.begin(), entries.end(),
                                      [pid](const auto& e) { return FriendMatchesId(e, pid); });
         it != entries.end()) {
@@ -258,7 +258,7 @@ std::optional<ProfileImpl> MakeProfile(u64 pid) {
 }
 
 // Records carry the id the caller asked about, or the title cannot pair them with its query.
-FriendImpl MakeFriend(const Common::NextendoFriends::Entry& entry, u64 requested_id = 0,
+FriendImpl MakeFriend(const Common::OnlineFriends::Entry& entry, u64 requested_id = 0,
                        const Common::UUID* owner = nullptr, bool prefer_nsa = false) {
     FriendImpl out{};
     const u64 advertised =
@@ -310,7 +310,7 @@ public:
             {10421, &IFriendService::EnsureBlockedUserListAvailable, "EnsureBlockedUserListAvailable"},
             {10500, &IFriendService::GetProfileList, "GetProfileList"},
             {10501, &IFriendService::GetProfileListV2, "GetProfileListV2"}, // 18.0.0+
-            // [Nextendo] 23.0.0 renamed 10500/10501 to *Legacy* and added these two. Their wire
+            // [Online] 23.0.0 renamed 10500/10501 to *Legacy* and added these two. Their wire
             // layout is not documented yet; they are routed to the same handlers (assumption).
             {10502, &IFriendService::GetProfileList, "GetProfileListV1"}, // 23.0.0+
             {10503, &IFriendService::GetProfileListV2, "GetProfileListV2"}, // 23.0.0+
@@ -580,7 +580,7 @@ private:
     bool is_async_session{};
 };
 
-// [Nextendo] Registry of every live INotificationService so NotifyFriendsListUpdated() (called
+// [Online] Registry of every live INotificationService so NotifyFriendsListUpdated() (called
 // from the frontend's background friend-poll thread, not an HLE dispatch thread) can reach them.
 // Guarded separately from each instance's own lock so registration/teardown never has to wait on
 // whatever that instance's HLE thread happens to be doing.
@@ -620,7 +620,7 @@ public:
         service_context.CloseEvent(notification_event);
     }
 
-    // [Nextendo] Called from NotifyFriendsListUpdated(), potentially from a different thread than
+    // [Online] Called from NotifyFriendsListUpdated(), potentially from a different thread than
     // this instance's own HLE dispatch -- guarded by instance_lock, unlike the ctor/dtor-only
     // registry lock above.
     void PushFriendsListUpdated() {
@@ -788,17 +788,17 @@ void IFriendService::GetFriendListIds(HLERequestContext& ctx) {
 
     u32 count = 0;
     if (offset >= 0 && ctx.CanWriteBuffer()) {
-        // [Nextendo] Splatoon 3 asks for its friend list exactly once, early in boot, and
+        // [Online] Splatoon 3 asks for its friend list exactly once, early in boot, and
         // never asks again -- unlike NEX titles, which poll this repeatedly from their own
         // online thread (where blocking would stall PRUDP acks and the server would declare
         // a communication error, so they keep the plain non-blocking Get()). If the
         // frontend's background refresh hasn't populated the cache yet by the time Splatoon
         // 3's one-shot request lands, it's stuck with zero friends for the whole session.
-        // Give that one call a short, bounded wait instead. Matches Ryujinx-Nextendo's own
-        // fix here (NextendoFriends.GetWarm), which measured this exact race.
+        // Give that one call a short, bounded wait instead. Matches Ryujinx-Online's own
+        // fix here (OnlineFriends.GetWarm), which measured this exact race.
         const bool want_nsa = WantsNsaIds(system);
-        const auto entries = want_nsa ? Common::NextendoFriends::GetWarm(2000)
-                                      : Common::NextendoFriends::Get();
+        const auto entries = want_nsa ? Common::OnlineFriends::GetWarm(2000)
+                                      : Common::OnlineFriends::Get();
         const auto capacity = ctx.GetWriteBufferNumElements<u64>();
         std::vector<u64> ids;
         for (size_t index = static_cast<size_t>(offset); index < entries.size(); ++index) {
@@ -813,7 +813,7 @@ void IFriendService::GetFriendListIds(HLERequestContext& ctx) {
         count = static_cast<u32>(ids.size());
     }
 
-    LOG_INFO(Service_Friend, "[Nextendo] GetFriendListIds -> {}", count);
+    LOG_INFO(Service_Friend, "[Online] GetFriendListIds -> {}", count);
     IPC::ResponseBuilder rb{ctx, 3};
     rb.Push(ResultSuccess);
     rb.Push<u32>(count);
@@ -839,7 +839,7 @@ void IFriendService::GetFriendList(HLERequestContext& ctx) {
     u32 count = 0;
     if (ctx.CanWriteBuffer()) {
         const bool want_nsa = WantsNsaIds(system);
-        const auto entries = Common::NextendoFriends::Get();
+        const auto entries = Common::OnlineFriends::Get();
         const auto capacity = ctx.GetWriteBufferNumElements<FriendImpl>();
         std::vector<FriendImpl> list;
         for (size_t index = friend_offset; index < entries.size(); ++index) {
@@ -847,7 +847,7 @@ void IFriendService::GetFriendList(HLERequestContext& ctx) {
                 break;
             }
             // GetProfileImage checks that the stored Uid belongs to this console: for UNO, record the
-            // requesting local owner while keeping the friend's own Nextendo account id.
+            // requesting local owner while keeping the friend's own Online account id.
             list.push_back(MakeFriend(entries[index], 0, uno ? &uuid : nullptr, want_nsa));
         }
         if (!list.empty()) {
@@ -856,7 +856,7 @@ void IFriendService::GetFriendList(HLERequestContext& ctx) {
         count = static_cast<u32>(list.size());
     }
 
-    LOG_INFO(Service_Friend, "[Nextendo] GetFriendList offset={} uuid=0x{} pid={} -> {}",
+    LOG_INFO(Service_Friend, "[Online] GetFriendList offset={} uuid=0x{} pid={} -> {}",
              friend_offset, uuid.RawString(), pid, count);
     IPC::ResponseBuilder rb{ctx, 3};
     rb.Push(ResultSuccess);
@@ -890,7 +890,7 @@ void IFriendService::CheckBlockedUserListAvailability(HLERequestContext& ctx) {
 
 void IFriendService::DeclareCloseOnlinePlaySession(HLERequestContext& ctx) {
     LOG_INFO(Service_Friend, "DeclareCloseOnlinePlaySession called");
-    Common::NextendoFriends::SetLocalStatus(Common::NextendoFriends::PresenceOnline);
+    Common::OnlineFriends::SetLocalStatus(Common::OnlineFriends::PresenceOnline);
     IPC::ResponseBuilder rb{ctx, 2};
     rb.Push(ResultSuccess);
 }
@@ -902,29 +902,29 @@ void IFriendService::UpdateUserPresence(HLERequestContext& ctx) {
         // Byte 0x18 of a UserPresence is the title's online-play declaration, not a status:
         // UserPresence::DeclareOpen/CloseOnlinePlaySession write 1/2 and 0 leaves it unchanged.
         // Floored at Online, since this handler only runs while a game is up.
-        s32 status = Common::NextendoFriends::GetLocalStatus();
+        s32 status = Common::OnlineFriends::GetLocalStatus();
         if ((presence.status & 0xFF) == 1) {
-            status = Common::NextendoFriends::PresenceOnlinePlay;
+            status = Common::OnlineFriends::PresenceOnlinePlay;
         } else if ((presence.status & 0xFF) == 2) {
-            status = Common::NextendoFriends::PresenceOnline;
+            status = Common::OnlineFriends::PresenceOnline;
         }
-        status = std::max<s32>(status, Common::NextendoFriends::PresenceOnline);
+        status = std::max<s32>(status, Common::OnlineFriends::PresenceOnline);
         auto app_field =
             std::string{reinterpret_cast<const char*>(presence.app_key_value.data()),
                         presence.app_key_value.size()};
         if (FixupInGameFlag(app_field)) {
-            status = std::max<s32>(status, Common::NextendoFriends::PresenceOnlinePlay);
+            status = std::max<s32>(status, Common::OnlineFriends::PresenceOnlinePlay);
             LOG_INFO(Service_Friend,
-                     "[Nextendo] Corrected InGame=0->1 in presence blob for a resolved private "
+                     "[Online] Corrected InGame=0->1 in presence blob for a resolved private "
                      "battle host (natf/natm confirmed via NAT-check)");
         } else if (IsArmsSessionActive(app_field)) {
-            status = std::max<s32>(status, Common::NextendoFriends::PresenceOnlinePlay);
+            status = std::max<s32>(status, Common::OnlineFriends::PresenceOnlinePlay);
             LOG_INFO(Service_Friend,
-                     "[Nextendo] ARMS JoinMode indicates an active session; bumping status to "
+                     "[Online] ARMS JoinMode indicates an active session; bumping status to "
                      "OnlinePlay (raw status floors at Online otherwise)");
         }
-        Common::NextendoFriends::SetLocalPresence(status, app_field);
-        LOG_INFO(Service_Friend, "[Nextendo] UpdateUserPresence status={} -> {} app_field={}",
+        Common::OnlineFriends::SetLocalPresence(status, app_field);
+        LOG_INFO(Service_Friend, "[Online] UpdateUserPresence status={} -> {} app_field={}",
                  presence.status, status,
                  Common::HexToString(
                      std::span{reinterpret_cast<const u8*>(app_field.data()), app_field.size()},
@@ -948,8 +948,8 @@ void IFriendService::GetPlayHistoryRegistrationKey(HLERequestContext& ctx) {
 }
 
 void IFriendService::GetFriendCount(HLERequestContext& ctx) {
-    const auto count = static_cast<u32>(Common::NextendoFriends::Get().size());
-    LOG_INFO(Service_Friend, "[Nextendo] GetFriendCount -> {}", count);
+    const auto count = static_cast<u32>(Common::OnlineFriends::Get().size());
+    LOG_INFO(Service_Friend, "[Online] GetFriendCount -> {}", count);
     IPC::ResponseBuilder rb{ctx, 3};
     rb.Push(ResultSuccess);
     rb.Push(count);
@@ -988,16 +988,16 @@ void IFriendService::UpdateFriendInfo(HLERequestContext& ctx) {
     IPC::RequestParser rp{ctx};
     const auto uuid = rp.PopRaw<Common::UUID>();
 
-    // [Nextendo] This used to return Success while writing NOTHING into its out buffer. Any game
+    // [Online] This used to return Success while writing NOTHING into its out buffer. Any game
     // that resolves friend details this way -- taking the ids GetFriendListIds already handed it
     // and asking here for the actual name/presence/app-field data -- got the ids back with zero
     // real data, so the friends screen stayed empty even though the id list itself was correct.
-    // Matches a real, confirmed Ryujinx-Nextendo bug for this exact method (Splatoon 3's "Amis"
+    // Matches a real, confirmed Ryujinx-Online bug for this exact method (Splatoon 3's "Amis"
     // screen staying empty despite GetFriendListIds already succeeding). The requested ids are
     // the INPUT here and the resolved details the OUTPUT, one entry per requested id, in the SAME
     // order -- an id we can't resolve gets a zeroed (is_valid=0) entry rather than being skipped,
     // otherwise the caller mis-pairs the remaining ids with the wrong friends.
-    // [Nextendo] Defensive: only trust an input buffer that's actually present, and hard-cap the
+    // [Online] Defensive: only trust an input buffer that's actually present, and hard-cap the
     // element count regardless of what the size math says -- a previous version of this fix
     // trusted ctx.ReadBuffer(0)'s size unconditionally and hung the emulator (unbounded
     // std::vector<u64> allocation) the first time this call's real buffer layout didn't match
@@ -1013,7 +1013,7 @@ void IFriendService::UpdateFriendInfo(HLERequestContext& ctx) {
         }
     }
 
-    const auto entries = Common::NextendoFriends::Get();
+    const auto entries = Common::OnlineFriends::Get();
     const auto capacity = std::min(ctx.GetWriteBufferNumElements<FriendImpl>(), MaxRequestedIds);
     const auto out_count = std::min(requested_ids.size(), capacity);
 
@@ -1035,7 +1035,7 @@ void IFriendService::UpdateFriendInfo(HLERequestContext& ctx) {
         ctx.WriteBuffer(info);
     }
 
-    LOG_INFO(Service_Friend, "[Nextendo] UpdateFriendInfo uuid=0x{} requested={} -> {} resolved",
+    LOG_INFO(Service_Friend, "[Online] UpdateFriendInfo uuid=0x{} requested={} -> {} resolved",
              uuid.RawString(), requested_ids.size(), resolved_count);
     IPC::ResponseBuilder rb{ctx, 2};
     rb.Push(ResultSuccess);
@@ -1043,7 +1043,7 @@ void IFriendService::UpdateFriendInfo(HLERequestContext& ctx) {
 
 namespace {
 
-// [Nextendo] The caller identifies the target friend by the same synthetic Uid FriendImpl handed
+// [Online] The caller identifies the target friend by the same synthetic Uid FriendImpl handed
 // it (see UidForPid above) -- reverse it back to the raw pid so we can look the entry up in the
 // cache. Exact inverse of UidForPid: the low 8 bytes are the pid, verbatim.
 u64 PidForUid(const Common::UUID& uid) {
@@ -1100,9 +1100,9 @@ constexpr std::array<u8, 667> DefaultFriendIcon{
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xFF, 0xD9};
 
 void IFriendService::GetFriendProfileImage(HLERequestContext& ctx) {
-    // [Nextendo] Was a hardcoded zero-size stub, so every friend tile fell back to the "?"
+    // [Online] Was a hardcoded zero-size stub, so every friend tile fell back to the "?"
     // placeholder icon regardless of whether the account server actually had a picture for them.
-    // NextendoFriends::Entry now carries the already-decoded JPEG bytes (see PollFriends), so
+    // OnlineFriends::Entry now carries the already-decoded JPEG bytes (see PollFriends), so
     // this just has to find the right entry and hand them back.
     IPC::RequestParser rp{ctx};
     const auto uuid = rp.PopRaw<Common::UUID>();
@@ -1110,7 +1110,7 @@ void IFriendService::GetFriendProfileImage(HLERequestContext& ctx) {
     const u64 account_id = rp.Pop<u64>();
     const auto pid = account_id != 0 ? account_id : PidForUid(uuid);
 
-    const auto entries = Common::NextendoFriends::Get();
+    const auto entries = Common::OnlineFriends::Get();
     const auto it = std::find_if(entries.begin(), entries.end(),
                                  [pid](const auto& e) { return FriendMatchesId(e, pid); });
 
@@ -1124,7 +1124,7 @@ void IFriendService::GetFriendProfileImage(HLERequestContext& ctx) {
         size = static_cast<u32>(DefaultFriendIcon.size());
     }
 
-    LOG_INFO(Service_Friend, "[Nextendo] GetFriendProfileImage uuid=0x{} -> {} bytes",
+    LOG_INFO(Service_Friend, "[Online] GetFriendProfileImage uuid=0x{} -> {} bytes",
              uuid.RawString(), size);
     IPC::ResponseBuilder rb{ctx, 3};
     rb.Push(ResultSuccess);
@@ -1132,7 +1132,7 @@ void IFriendService::GetFriendProfileImage(HLERequestContext& ctx) {
 }
 
 void IFriendService::GetFriendProfileImageWithImageSize(HLERequestContext& ctx) {
-    // [Nextendo] Same lookup as GetFriendProfileImage; the requested/max size argument is
+    // [Online] Same lookup as GetFriendProfileImage; the requested/max size argument is
     // advisory on real hardware (a resize hint), and the account server only ever gives us one
     // resolution anyway, so it's not worth threading through a second image variant for.
     IPC::RequestParser rp{ctx};
@@ -1141,7 +1141,7 @@ void IFriendService::GetFriendProfileImageWithImageSize(HLERequestContext& ctx) 
     const u64 account_id = rp.Pop<u64>();
     const auto pid = account_id != 0 ? account_id : PidForUid(uuid);
 
-    const auto entries = Common::NextendoFriends::Get();
+    const auto entries = Common::OnlineFriends::Get();
     const auto it = std::find_if(entries.begin(), entries.end(),
                                  [pid](const auto& e) { return FriendMatchesId(e, pid); });
 
@@ -1155,7 +1155,7 @@ void IFriendService::GetFriendProfileImageWithImageSize(HLERequestContext& ctx) 
         size = static_cast<u32>(DefaultFriendIcon.size());
     }
 
-    LOG_INFO(Service_Friend, "[Nextendo] GetFriendProfileImageWithImageSize uuid=0x{} -> {} bytes",
+    LOG_INFO(Service_Friend, "[Online] GetFriendProfileImageWithImageSize uuid=0x{} -> {} bytes",
              uuid.RawString(), size);
     IPC::ResponseBuilder rb{ctx, 3};
     rb.Push(ResultSuccess);
@@ -1187,7 +1187,7 @@ void IFriendService::EnsureBlockedUserListAvailable(HLERequestContext& ctx) {
 }
 
 namespace {
-// [Nextendo] Same ids-in (buffer 0, u64 pids)/structs-out contract as GetFriendDetailedInfo --
+// [Online] Same ids-in (buffer 0, u64 pids)/structs-out contract as GetFriendDetailedInfo --
 // only proven-working pattern for this class of call in this codebase, so mirrored here rather
 // than guessing a UUID-keyed format with nothing to test it against.
 void RespondProfileList(HLERequestContext& ctx, const char* name) {
@@ -1222,7 +1222,7 @@ void RespondProfileList(HLERequestContext& ctx, const char* name) {
         ctx.WriteBuffer(profiles);
     }
 
-    LOG_INFO(Service_Friend, "[Nextendo] {} requested={} -> {} resolved", name,
+    LOG_INFO(Service_Friend, "[Online] {} requested={} -> {} resolved", name,
              requested_ids.size(), resolved);
     IPC::ResponseBuilder rb{ctx, 3};
     rb.Push(ResultSuccess);
@@ -1240,7 +1240,7 @@ void IFriendService::GetProfileListV2(HLERequestContext& ctx) {
 
 void IFriendService::DeclareOpenOnlinePlaySession(HLERequestContext& ctx) {
     LOG_INFO(Service_Friend, "DeclareOpenOnlinePlaySession called");
-    Common::NextendoFriends::SetLocalStatus(Common::NextendoFriends::PresenceOnlinePlay);
+    Common::OnlineFriends::SetLocalStatus(Common::OnlineFriends::PresenceOnlinePlay);
     IPC::ResponseBuilder rb{ctx, 2};
     rb.Push(ResultSuccess);
 }
@@ -1287,7 +1287,7 @@ void IFriendService::GetProfileImageUrlV2(HLERequestContext& ctx) {
 }
 
 void IFriendService::GetFriendDetailedInfo(HLERequestContext& ctx) {
-    // [Nextendo] Same ids-in/details-out contract as GetFriendDetailedInfoV2 below (this is the
+    // [Online] Same ids-in/details-out contract as GetFriendDetailedInfoV2 below (this is the
     // pre-20.0.0 command id for the same viewer-detail lookup).
     constexpr std::size_t MaxRequestedIds = 300;
     std::vector<u64> requested_ids;
@@ -1300,7 +1300,7 @@ void IFriendService::GetFriendDetailedInfo(HLERequestContext& ctx) {
         }
     }
 
-    const auto entries = Common::NextendoFriends::Get();
+    const auto entries = Common::OnlineFriends::Get();
     const auto capacity = std::min(ctx.GetWriteBufferNumElements<FriendImpl>(), MaxRequestedIds);
     const auto out_count = std::min(requested_ids.size(), capacity);
 
@@ -1316,7 +1316,7 @@ void IFriendService::GetFriendDetailedInfo(HLERequestContext& ctx) {
         ctx.WriteBuffer(info);
     }
 
-    LOG_INFO(Service_Friend, "[Nextendo] GetFriendDetailedInfo requested={} -> {} resolved",
+    LOG_INFO(Service_Friend, "[Online] GetFriendDetailedInfo requested={} -> {} resolved",
              requested_ids.size(), out_count);
     IPC::ResponseBuilder rb{ctx, 2};
     rb.Push(ResultSuccess);
@@ -1335,21 +1335,21 @@ void IFriendService::RequestSyncFriendList(HLERequestContext& ctx) {
 }
 
 void IFriendService::GetFriendListForViewer(HLERequestContext& ctx) {
-    // [Nextendo] The count-only version of this call left MyPage's Friends viewer showing a
+    // [Online] The count-only version of this call left MyPage's Friends viewer showing a
     // correct "36 friends" header with a permanently empty list underneath -- the same class of
     // bug UpdateFriendInfo's comment above describes for GetFriendListIds. This is the id-buffer
     // half of that same two-step viewer flow (ids here, details resolved per-id via
     // GetFriendDetailedInfoV2 below), so it follows GetFriendListIds's proven pattern exactly.
-    // [Nextendo] TEMP: GetFriendListIds (its game-facing sibling) takes an offset scalar first --
+    // [Online] TEMP: GetFriendListIds (its game-facing sibling) takes an offset scalar first --
     // probe for the same here, in case this call is meant to paginate and my always-return-
     // everything implementation is confusing whatever pagination state the viewer tracks.
     IPC::RequestParser probe_rp{ctx};
     const auto probe_offset = probe_rp.Pop<s32>();
-    LOG_INFO(Service_Friend, "[Nextendo] GetFriendListForViewer probe_offset={}", probe_offset);
+    LOG_INFO(Service_Friend, "[Online] GetFriendListForViewer probe_offset={}", probe_offset);
 
     u32 count = 0;
     if (ctx.CanWriteBuffer()) {
-        const auto entries = Common::NextendoFriends::Get();
+        const auto entries = Common::OnlineFriends::Get();
         const auto capacity = ctx.GetWriteBufferNumElements<u64>();
         std::vector<u64> ids;
         for (const auto& entry : entries) {
@@ -1364,17 +1364,17 @@ void IFriendService::GetFriendListForViewer(HLERequestContext& ctx) {
         count = static_cast<u32>(ids.size());
     }
 
-    // [Nextendo] TEMP: dump the actual ids handed out here so we can diff them against what
+    // [Online] TEMP: dump the actual ids handed out here so we can diff them against what
     // UpdateFriendInfoForViewer later receives back -- matched=1/36 there means the guest is
     // requesting a mostly-different id set than this call just gave it.
     std::string ids_dump;
     if (ctx.CanWriteBuffer()) {
-        const auto entries = Common::NextendoFriends::Get();
+        const auto entries = Common::OnlineFriends::Get();
         for (std::size_t i = 0; i < std::min<std::size_t>(entries.size(), 5); ++i) {
             ids_dump += fmt::format("{} ", entries[i].pid);
         }
     }
-    LOG_INFO(Service_Friend, "[Nextendo] GetFriendListForViewer -> {} first5=[{}]", count,
+    LOG_INFO(Service_Friend, "[Online] GetFriendListForViewer -> {} first5=[{}]", count,
              ids_dump);
     IPC::ResponseBuilder rb{ctx, 3};
     rb.Push(ResultSuccess);
@@ -1382,7 +1382,7 @@ void IFriendService::GetFriendListForViewer(HLERequestContext& ctx) {
 }
 
 void IFriendService::UpdateFriendInfoForViewer(HLERequestContext& ctx) {
-    // [Nextendo] This, not GetFriendDetailedInfoV2, turns out to be what MyPage's Friends viewer
+    // [Online] This, not GetFriendDetailedInfoV2, turns out to be what MyPage's Friends viewer
     // actually polls per-tile (GetFriendDetailedInfoV2 was only ever seen called with an empty id
     // buffer). Same ids-in/details-out contract as UpdateFriendInfo/GetFriendDetailedInfo(V2).
     constexpr std::size_t MaxRequestedIds = 300;
@@ -1396,8 +1396,8 @@ void IFriendService::UpdateFriendInfoForViewer(HLERequestContext& ctx) {
         }
     }
 
-    const auto entries = Common::NextendoFriends::Get();
-    // [Nextendo] TEMP: raw byte capacity of the output buffer the guest actually allocated. If
+    const auto entries = Common::OnlineFriends::Get();
+    // [Online] TEMP: raw byte capacity of the output buffer the guest actually allocated. If
     // this isn't a multiple of sizeof(FriendImpl)==0x200, this call's real output struct isn't
     // FriendImpl at all -- would explain why even a successfully-resolved entry never renders.
     const auto raw_write_size = ctx.GetWriteBufferSize();
@@ -1423,12 +1423,12 @@ void IFriendService::UpdateFriendInfoForViewer(HLERequestContext& ctx) {
     }
 
     LOG_INFO(Service_Friend,
-             "[Nextendo] UpdateFriendInfoForViewer raw_write_size={} (sizeof(FriendImpl)={}, "
+             "[Online] UpdateFriendInfoForViewer raw_write_size={} (sizeof(FriendImpl)={}, "
              "{:.2f} entries worth)",
              raw_write_size, sizeof(FriendImpl),
              static_cast<double>(raw_write_size) / sizeof(FriendImpl));
 
-    // [Nextendo] TEMP: dump the actual requested ids to diff against GetFriendListForViewer's
+    // [Online] TEMP: dump the actual requested ids to diff against GetFriendListForViewer's
     // first5 -- "resolved" alone only ever meant "slots written", not "slots that found a real
     // friend", so it could say 36 even if find_if missed on every single one.
     std::string req_dump;
@@ -1436,7 +1436,7 @@ void IFriendService::UpdateFriendInfoForViewer(HLERequestContext& ctx) {
         req_dump += fmt::format("{} ", requested_ids[i]);
     }
     LOG_INFO(Service_Friend,
-             "[Nextendo] UpdateFriendInfoForViewer requested={} first5=[{}] matched={}/{} "
+             "[Online] UpdateFriendInfoForViewer requested={} first5=[{}] matched={}/{} "
              "cache_size={}",
              requested_ids.size(), req_dump, matched_count, out_count, entries.size());
     IPC::ResponseBuilder rb{ctx, 2};
@@ -1444,7 +1444,7 @@ void IFriendService::UpdateFriendInfoForViewer(HLERequestContext& ctx) {
 }
 
 void IFriendService::GetFriendDetailedInfoV2(HLERequestContext& ctx) {
-    // [Nextendo] Same ids-in/details-out contract as UpdateFriendInfo above (one resolved entry
+    // [Online] Same ids-in/details-out contract as UpdateFriendInfo above (one resolved entry
     // per requested id, in the same order, zeroed rather than skipped when an id can't be
     // resolved) -- this is the detail half of the GetFriendListForViewer flow MyPage's Friends
     // viewer actually uses, so without this the viewer had ids but nothing to show for them.
@@ -1459,7 +1459,7 @@ void IFriendService::GetFriendDetailedInfoV2(HLERequestContext& ctx) {
         }
     }
 
-    const auto entries = Common::NextendoFriends::Get();
+    const auto entries = Common::OnlineFriends::Get();
     const auto capacity = std::min(ctx.GetWriteBufferNumElements<FriendImpl>(), MaxRequestedIds);
     const auto out_count = std::min(requested_ids.size(), capacity);
 
@@ -1475,7 +1475,7 @@ void IFriendService::GetFriendDetailedInfoV2(HLERequestContext& ctx) {
         ctx.WriteBuffer(info);
     }
 
-    LOG_INFO(Service_Friend, "[Nextendo] GetFriendDetailedInfoV2 requested={} -> {} resolved",
+    LOG_INFO(Service_Friend, "[Online] GetFriendDetailedInfoV2 requested={} -> {} resolved",
              requested_ids.size(), out_count);
     IPC::ResponseBuilder rb{ctx, 2};
     rb.Push(ResultSuccess);

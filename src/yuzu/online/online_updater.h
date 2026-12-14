@@ -10,11 +10,11 @@ class QWidget;
 // Self-updater: checks this fork's GitHub releases, downloads the Windows package, and hands the
 // file swap to eden-nx-updater.exe, which restarts the emulator. User data (the portable "user"
 // folder or %APPDATA%) is never touched.
-class NextendoUpdater : public QObject {
+class OnlineUpdater : public QObject {
     Q_OBJECT
 
 public:
-    explicit NextendoUpdater(QWidget* parent);
+    explicit OnlineUpdater(QWidget* parent);
 
     // Startup check: silent unless a newer release exists (and wasn't skipped).
     void CheckInBackground();

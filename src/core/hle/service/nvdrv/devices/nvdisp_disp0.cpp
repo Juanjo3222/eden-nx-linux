@@ -91,17 +91,17 @@ void nvdisp_disp0::Composite(std::span<const Nvnflinger::HwcLayer> sorted_layers
     system.GetPerfStats().EndSystemFrame();
     system.GetPerfStats().BeginSystemFrame();
 
-    // [Nextendo] An online match drops a player whose game stops answering for a few seconds.
+    // [Online] An online match drops a player whose game stops answering for a few seconds.
     // While an online title runs, log every frame that took far longer than it should, with the
     // usual emulator-side causes, so a disconnect report can be matched against the emulator's
     // own stalls (or ruled out). A pause also shows up here once, on resume.
     const auto now = std::chrono::steady_clock::now();
-    if (Nextendo::OnlineTuning::IsActive() && last_composite) {
+    if (Online::OnlineTuning::IsActive() && last_composite) {
         constexpr auto StallThreshold = std::chrono::milliseconds(250);
         const auto frame = now - *last_composite;
         if (frame >= StallThreshold) {
             LOG_WARNING(Service_NVDRV,
-                        "[Nextendo] Frame stall: {} ms (shaders building: {}, busy socket "
+                        "[Online] Frame stall: {} ms (shaders building: {}, busy socket "
                         "threads: {}/{})",
                         std::chrono::duration_cast<std::chrono::milliseconds>(frame).count(),
                         system.GPU().ShaderNotify().ShadersBuilding(),

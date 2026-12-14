@@ -30,17 +30,18 @@ jobs:
       - name: Generate Online client id header
         shell: bash
         env:
-          NEXTENDO_CLIENT_ID: ${{ secrets.NEXTENDO_CLIENT_ID }}
+          # The older name still works until the secret is renamed on GitHub.
+          ONLINE_CLIENT_ID: ${{ secrets.ONLINE_CLIENT_ID || secrets.NEXTENDO_CLIENT_ID }}
         run: |
-          if [ -z "$NEXTENDO_CLIENT_ID" ]; then
-            echo "::error::NEXTENDO_CLIENT_ID secret is not set; the build would ship unauthenticated"
+          if [ -z "$ONLINE_CLIENT_ID" ]; then
+            echo "::error::ONLINE_CLIENT_ID secret is not set; the build would ship unauthenticated"
             exit 1
           fi
           cat > src/web_service/online_secrets.h <<EOF
           #pragma once
 
-          namespace WebService::NextendoApi {
-          constexpr const char* AppClientId = "$NEXTENDO_CLIENT_ID";
+          namespace WebService::OnlineApi {
+          constexpr const char* AppClientId = "$ONLINE_CLIENT_ID";
           }
           EOF
 

@@ -15,17 +15,17 @@
 
 namespace {
 
-// [Nextendo] NEX carries no field for why a login was refused, so every account gate reaches the
+// [Online] NEX carries no field for why a login was refused, so every account gate reaches the
 // player as a bare 2306-XXXX. Ask the account server about our own account and say what it was.
 // Runs on the emulation thread (the applet callers), never on the UI thread.
-QString NextendoGateHint(Result error) {
+QString OnlineGateHint(Result error) {
 #ifdef ENABLE_WEB_SERVICE
     constexpr u32 NexModule = 306;
     if (static_cast<u32>(error.GetModule()) != NexModule) {
         return {};
     }
 
-    const auto status = WebService::NextendoApi::GetOnlineStatus();
+    const auto status = WebService::OnlineApi::GetOnlineStatus();
     if (!status.queried || status.allow) {
         return {};
     }
@@ -88,7 +88,7 @@ void QtErrorDisplay::ShowError(Result error, FinishedCallback finished) const {
             .arg(error.GetDescription(), 4, 10, QChar::fromLatin1('0'))
             .arg(error.raw, 8, 16, QChar::fromLatin1('0')),
         tr("An error has occurred.\nPlease try again or contact the developer of the software.") +
-            NextendoGateHint(error));
+            OnlineGateHint(error));
 }
 
 void QtErrorDisplay::ShowErrorWithTimestamp(Result error, std::chrono::seconds time,
@@ -105,14 +105,14 @@ void QtErrorDisplay::ShowErrorWithTimestamp(Result error, std::chrono::seconds t
            "software.")
                 .arg(date_time.toString(QStringLiteral("dddd, MMMM d, yyyy")))
                 .arg(date_time.toString(QStringLiteral("h:mm:ss A"))) +
-            NextendoGateHint(error));
+            OnlineGateHint(error));
 }
 
 void QtErrorDisplay::ShowCustomErrorText(Result error, std::string dialog_text,
                                          std::string fullscreen_text,
                                          FinishedCallback finished) const {
     callback = std::move(finished);
-    // [Nextendo] ResultSuccess = informational notice, skip the error framing.
+    // [Online] ResultSuccess = informational notice, skip the error framing.
     if (error == ResultSuccess) {
         emit MainWindowDisplayError(QString::fromStdString(dialog_text),
                                     QString::fromStdString(fullscreen_text));
@@ -126,7 +126,7 @@ void QtErrorDisplay::ShowCustomErrorText(Result error, std::string dialog_text,
         tr("An error has occurred.\n\n%1\n\n%2")
                 .arg(QString::fromStdString(dialog_text))
                 .arg(QString::fromStdString(fullscreen_text)) +
-            NextendoGateHint(error));
+            OnlineGateHint(error));
 }
 
 void QtErrorDisplay::MainWindowFinishedError() {

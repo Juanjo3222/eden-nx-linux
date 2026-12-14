@@ -11,7 +11,7 @@
 
 // Snapshot of the account's friends, refreshed by the frontend and read by the friend service.
 // The service must never make a network call from an IPC handler, so it reads this instead.
-namespace Common::NextendoFriends {
+namespace Common::OnlineFriends {
 
 struct Entry {
     u64 pid = 0;
@@ -27,10 +27,10 @@ struct Entry {
 void Set(std::vector<Entry> entries);
 std::vector<Entry> Get();
 
-// [Nextendo] Get() never blocks -- essential for NEX titles, which poll this in a loop from
+// [Online] Get() never blocks -- essential for NEX titles, which poll this in a loop from
 // their own online thread; blocking there would stall PRUDP acks and the server would declare a
 // communication error. But Splatoon 3 requests its friend list exactly ONCE, early in boot
-// (matches Ryujinx-Nextendo's own measurement: still empty at 39s in), and never asks again --
+// (matches Ryujinx-Online's own measurement: still empty at 39s in), and never asks again --
 // if the frontend's background refresh hasn't populated the cache by then, that title is stuck
 // with zero friends for its whole session. GetWarm() gives that one call a short, bounded wait
 // for the cache to warm up instead. Never used by NEX titles' own repeated polling.
@@ -63,4 +63,4 @@ std::string GetLocalAppField();
 // room). False means neither condition applies yet -- don't publish.
 bool TakeLocalPresenceForPublish(s32& status, std::string& app_field);
 
-} // namespace Common::NextendoFriends
+} // namespace Common::OnlineFriends

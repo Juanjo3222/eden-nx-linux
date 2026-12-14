@@ -440,7 +440,7 @@ endif()
 target_link_libraries(yuzu PRIVATE nlohmann_json::nlohmann_json)
 target_link_libraries(yuzu PRIVATE common core input_common frontend_common network video_core qt_common)
 target_link_libraries(yuzu PRIVATE Boost::headers Qt6::Widgets Qt6::Charts Qt6::Concurrent)
-# [Nextendo] In-memory ZIP for BCAT packages and cloud saves (online/online_zip.cpp).
+# [Online] In-memory ZIP for BCAT packages and cloud saves (online/online_zip.cpp).
 target_link_libraries(yuzu PRIVATE QuaZip::QuaZip)
 target_link_libraries(yuzu PRIVATE ${PLATFORM_LIBRARIES} Threads::Threads)
 if (ENABLE_OPENGL)

@@ -42,7 +42,7 @@ std::int64_t Now() {
 }
 
 std::filesystem::path CacheDirectory() {
-    return Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "nextendo-game-catalog";
+    return Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "online-game-catalog";
 }
 
 std::string ReadFile(const std::filesystem::path& path, std::size_t max) {
@@ -90,11 +90,11 @@ Cached LoadCache() {
         cached.revision = requirements.revision;
         cached.etag = ReadFile(CacheDirectory() / "game-catalog.etag", 128);
         const bool expired = requirements.expires_at <= Now();
-        Nextendo::CompatibleTitles::PublishCatalog(std::move(requirements));
-        LOG_INFO(WebService, "[Nextendo] Game catalog cache verified, revision {}{}",
+        Online::CompatibleTitles::PublishCatalog(std::move(requirements));
+        LOG_INFO(WebService, "[Online] Game catalog cache verified, revision {}{}",
                  cached.revision, expired ? " (expired: built-in table until refreshed)" : "");
     } catch (const std::exception& error) {
-        LOG_WARNING(WebService, "[Nextendo] Game catalog cache rejected: {}", error.what());
+        LOG_WARNING(WebService, "[Online] Game catalog cache rejected: {}", error.what());
         cached = {};
     }
     return cached;
@@ -102,7 +102,7 @@ Cached LoadCache() {
 
 // Returns true when a verified catalog (new or unchanged) was confirmed by the server.
 bool Refresh(Cached& cached) {
-    httplib::Client client(NextendoApi::BaseUrl());
+    httplib::Client client(OnlineApi::BaseUrl());
     client.set_connection_timeout(5);
     client.set_read_timeout(5);
     client.set_write_timeout(5);
@@ -118,7 +118,7 @@ bool Refresh(Cached& cached) {
     }
 #endif
     // A 304 never extends the signed validity, so only revalidate a copy that is still current.
-    const bool current = Nextendo::CompatibleTitles::ActiveCatalogRevision() != 0;
+    const bool current = Online::CompatibleTitles::ActiveCatalogRevision() != 0;
     httplib::Headers headers{{"User-Agent", "citron"}, {"Accept", "application/json"}};
     if (current && !cached.etag.empty()) {
         headers.emplace("If-None-Match", cached.etag);
@@ -152,13 +152,13 @@ bool Refresh(Cached& cached) {
         WriteFile(CacheDirectory() / "game-catalog.json", body);
         WriteFile(CacheDirectory() / "game-catalog.etag", etag);
     } catch (const std::exception& error) {
-        LOG_WARNING(WebService, "[Nextendo] Game catalog cache write failed: {}", error.what());
+        LOG_WARNING(WebService, "[Online] Game catalog cache write failed: {}", error.what());
     }
     cached.revision = requirements.revision;
     cached.etag = etag;
     const auto titles = requirements.table.size();
-    Nextendo::CompatibleTitles::PublishCatalog(std::move(requirements));
-    LOG_INFO(WebService, "[Nextendo] Game catalog verified, revision {}, {} titles",
+    Online::CompatibleTitles::PublishCatalog(std::move(requirements));
+    LOG_INFO(WebService, "[Online] Game catalog verified, revision {}, {} titles",
              cached.revision, titles);
     return true;
 }
@@ -166,7 +166,7 @@ bool Refresh(Cached& cached) {
 void Run() {
     Cached cached = LoadCache();
     // The Online server has no signed game catalog yet: keep the verified local copy.
-    if (!NextendoApi::Features::Catalogs) {
+    if (!OnlineApi::Features::Catalogs) {
         return;
     }
     constexpr std::array<int, 4> retry_minutes{1, 5, 15, 60};
@@ -180,7 +180,7 @@ void Run() {
             // About six hours, spread so clients don't all ask at the same moment.
             wait = std::chrono::seconds(6 * 3600 + std::uniform_int_distribution<int>(-1800, 1800)(random));
         } catch (const std::exception& error) {
-            LOG_WARNING(WebService, "[Nextendo] Game catalog refresh failed; retaining verified copy: {}",
+            LOG_WARNING(WebService, "[Online] Game catalog refresh failed; retaining verified copy: {}",
                         error.what());
             wait = std::chrono::minutes(retry_minutes[std::min(failures, retry_minutes.size() - 1)]);
             ++failures;

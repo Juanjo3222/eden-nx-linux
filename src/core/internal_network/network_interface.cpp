@@ -229,7 +229,7 @@ std::optional<Network::NetworkInterface> GetSelectedNetworkInterface() {
             }); res != ifaces.end())
                 return *res;
         }
-        // [Nextendo] Not set or not found: prefer an adapter with a gateway; a VPN tunnel often
+        // [Online] Not set or not found: prefer an adapter with a gateway; a VPN tunnel often
         // sorts first but peers can't reach it.
         const auto with_gateway = std::ranges::find_if(ifaces, [](const auto& iface) {
             return iface.gateway.s_addr != 0;

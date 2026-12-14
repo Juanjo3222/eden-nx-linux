@@ -97,7 +97,7 @@ public:
                     std::string last_host = Service::Sockets::GetLastHostForIp(ip_str);
                     if (!last_host.empty()) {
                         effective_host = last_host;
-                        LOG_INFO(Service_SSL, "[Nextendo] Recovered host '{}' for IP {}",
+                        LOG_INFO(Service_SSL, "[Online] Recovered host '{}' for IP {}",
                                  effective_host, ip_str);
                     }
                 }
@@ -108,10 +108,10 @@ public:
     }
 
     void SetVerifyOption(u32 option) override {
-        // [Nextendo] Always bypass, matching the OpenSSL backend; a title requesting real
+        // [Online] Always bypass, matching the OpenSSL backend; a title requesting real
         // verification would otherwise fail the self-signed cert against the Windows trust store.
         skip_cert_verification = true;
-        LOG_DEBUG(Service_SSL, "option={}, bypassing cert verification for Nextendo", option);
+        LOG_DEBUG(Service_SSL, "option={}, bypassing cert verification for Online", option);
     }
 
     Result DoHandshake(std::span<const std::string> /*requested_alpn_protos*/) override {
@@ -212,7 +212,7 @@ public:
         unsigned long attr;
         bool initial_call_done = handshake_state != HandshakeState::Initial;
 
-        // [Nextendo] NEX (MK8/Splatoon 2) uses PRUDP over WebSocket which requires HTTP/1.1
+        // [Online] NEX (MK8/Splatoon 2) uses PRUDP over WebSocket which requires HTTP/1.1
         // Upgrade. Force ALPN to http/1.1 only so HTTP/2 is never negotiated, matching the
         // OpenSSL backend. Only valid in the client's first ClientHello.
         static constexpr u8 kAlpnProtocolList[] = "\x08http/1.1";

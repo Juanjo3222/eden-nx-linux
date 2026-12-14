@@ -16,17 +16,17 @@
 
 #include "common/common_types.h"
 
-// Required game version per title for Nextendo's servers. The signed game catalog
+// Required game version per title for Online's servers. The signed game catalog
 // (service-catalog/v1/game-catalog, see web_service/game_catalog) is the source of truth once a
 // verified, unexpired copy is available; the built-in table below is only the fallback until then.
 // The installed version must be exactly the required one, neither older nor newer: a game update
-// that Nextendo hasn't prepared yet must not go online.
+// that Online hasn't prepared yet must not go online.
 // The numeric comparison below only normalizes how a version is written ("1.1.1.0" == "1.1.1").
 //
 // Lives in common/, not citron/: it's read from both the Qt frontend (game-list "needs
 // update" badge) and core/hle/service/acc (the actual online PID gate) -- same reason
-// Common::NextendoAccount lives here instead of in either layer alone.
-namespace Nextendo::CompatibleTitles {
+// Common::OnlineAccount lives here instead of in either layer alone.
+namespace Online::CompatibleTitles {
 
 inline const std::unordered_map<u64, std::string>& BuiltInTable() {
     static const std::unordered_map<u64, std::string> table{
@@ -243,4 +243,4 @@ inline bool IsVersionOk(u64 program_id, const std::string& installed_version) {
     return false;
 }
 
-} // namespace Nextendo::CompatibleTitles
+} // namespace Online::CompatibleTitles

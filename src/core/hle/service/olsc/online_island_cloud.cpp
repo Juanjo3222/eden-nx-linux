@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: Copyright 2026 citron Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// [Nextendo] What olsc does at Nintendo, against our server: the archived island of the Nextendo
+// [Online] What olsc does at Nintendo, against our server: the archived island of the Online
 // account on /api/save/<title> (one slot, the last one sent wins, restore allowed). Used by olsc:u
 // during the game and, like the Switch's system service ("the backup happens when you are not
-// playing"), after the game. Port of NextendoIslandCloud.cs (Ryujinx-Nextendo 1.9.9).
+// playing"), after the game. Port of OnlineIslandCloud.cs (Ryujinx-Online 1.9.9).
 
 #include <algorithm>
 #include <atomic>
@@ -27,7 +27,7 @@
 #include "web_service/online_api.h"
 #endif
 
-namespace Service::OLSC::NextendoIsland {
+namespace Service::OLSC::OnlineIsland {
 
 namespace fs = std::filesystem;
 
@@ -50,7 +50,7 @@ void RunInBackground(const char* name, std::function<void()> job) {
     }
     std::thread{[name, fn = std::move(job)] {
         fn();
-        LOG_DEBUG(Service_OLSC, "[Nextendo] island: {} finished", name);
+        LOG_DEBUG(Service_OLSC, "[Online] island: {} finished", name);
         std::lock_guard lk{g_idle_mutex};
         --g_background;
         g_idle_cv.notify_all();
@@ -106,11 +106,11 @@ Outcome UploadLocked(u64 title_id, const fs::path& save_dir, const std::string& 
     if (!custom.empty()) {
         headers.emplace_back("X-Save-Custom", Base64Encode(custom));
     }
-    const auto resp = WebService::NextendoApi::IslandRequest(
+    const auto resp = WebService::OnlineApi::IslandRequest(
         "PUT", TitleHex(title_id), "",
         std::string(reinterpret_cast<const char*>(zip.data()), zip.size()), headers, 180);
     if (resp.status != 200) {
-        LOG_WARNING(Service_OLSC, "[Nextendo] island: upload refused HTTP {} {}", resp.status,
+        LOG_WARNING(Service_OLSC, "[Online] island: upload refused HTTP {} {}", resp.status,
                     resp.body.substr(0, 200));
         return FromStatus(resp.status);
     }
@@ -125,7 +125,7 @@ Outcome UploadLocked(u64 title_id, const fs::path& save_dir, const std::string& 
     }
     StoreCache(key, sent);
     Update(key, [&hash](OlscEntry& e) { e.last_uploaded_hash = hash; });
-    LOG_INFO(Service_OLSC, "[Nextendo] island: rev {} uploaded ({} bytes)", sent.rev, zip.size());
+    LOG_INFO(Service_OLSC, "[Online] island: rev {} uploaded ({} bytes)", sent.rev, zip.size());
     return Outcome::Ok;
 }
 
@@ -138,10 +138,10 @@ Outcome DownloadLocked(u64 title_id, const fs::path& save_dir, const std::string
         return Outcome::NoLocalSave;
     }
 
-    const auto resp = WebService::NextendoApi::IslandRequest(
+    const auto resp = WebService::OnlineApi::IslandRequest(
         "GET", TitleHex(title_id), "", {}, {{"X-Nextendo-Device", DeviceId()}}, 180);
     if (resp.status != 200) {
-        LOG_WARNING(Service_OLSC, "[Nextendo] island: download HTTP {}", resp.status);
+        LOG_WARNING(Service_OLSC, "[Online] island: download HTTP {}", resp.status);
         return resp.status == 204 ? Outcome::Refused : FromStatus(resp.status);
     }
     const std::span<const u8> zip{reinterpret_cast<const u8*>(resp.body.data()),
@@ -150,7 +150,7 @@ Outcome DownloadLocked(u64 title_id, const fs::path& save_dir, const std::string
     const Outcome replaced = ReplaceIsland(save_dir, zip, ConfigDir() / "nextendo_island_backups",
                                            TitleHex(title_id));
     if (replaced != Outcome::Ok) {
-        LOG_WARNING(Service_OLSC, "[Nextendo] island: restore not applied ({}), local island kept",
+        LOG_WARNING(Service_OLSC, "[Online] island: restore not applied ({}), local island kept",
                     OutcomeName(replaced));
         return replaced;
     }
@@ -165,7 +165,7 @@ Outcome DownloadLocked(u64 title_id, const fs::path& save_dir, const std::string
     if (rc == Outcome::Ok) {
         StoreCache(key, island);
     }
-    LOG_INFO(Service_OLSC, "[Nextendo] island: rev {} restored ({} bytes)", resp.save_rev,
+    LOG_INFO(Service_OLSC, "[Online] island: rev {} restored ({} bytes)", resp.save_rev,
              zip.size());
     return Outcome::Ok;
 }
@@ -176,7 +176,7 @@ Outcome DownloadLocked(u64 title_id, const fs::path& save_dir, const std::string
 
 bool Usable() {
 #ifdef ENABLE_WEB_SERVICE
-    return Common::NextendoAccount::IsLinked() && !Common::NextendoAccount::GetToken().empty();
+    return Common::OnlineAccount::IsLinked() && !Common::OnlineAccount::GetToken().empty();
 #else
     return false;
 #endif
@@ -230,10 +230,10 @@ std::pair<Outcome, CloudIsland> GetMeta(u64 title_id) {
     if (!Usable()) {
         return {Outcome::Unavailable, {}};
     }
-    const auto resp = WebService::NextendoApi::IslandRequest(
+    const auto resp = WebService::OnlineApi::IslandRequest(
         "GET", TitleHex(title_id), "/meta", {}, {{"X-Nextendo-Device", DeviceId()}}, 20);
     if (resp.status != 200) {
-        LOG_WARNING(Service_OLSC, "[Nextendo] island: meta HTTP {}", resp.status);
+        LOG_WARNING(Service_OLSC, "[Online] island: meta HTTP {}", resp.status);
         return {FromStatus(resp.status), {}};
     }
     return {Outcome::Ok, ParseMeta(resp.body)};
@@ -319,7 +319,7 @@ void RunPendingInBackground() {
                 continue;
             }
             const Outcome outcome = UploadPending(title_id, fs::path(entry.pending_save_root), key);
-            LOG_INFO(Service_OLSC, "[Nextendo] island: pending backup {}", OutcomeName(outcome));
+            LOG_INFO(Service_OLSC, "[Online] island: pending backup {}", OutcomeName(outcome));
         }
     });
 }
@@ -343,7 +343,7 @@ void AfterGame(u64 title_id, bool start) {
     }
     RunInBackground("after-game backup", [title_id, save_dir, key] {
         const Outcome outcome = UploadPending(title_id, save_dir, key);
-        LOG_INFO(Service_OLSC, "[Nextendo] island backup after the game: {}",
+        LOG_INFO(Service_OLSC, "[Online] island backup after the game: {}",
                  OutcomeName(outcome));
     });
 }
@@ -354,4 +354,4 @@ void WaitIdle(int timeout_ms) {
                        [] { return g_background == 0; });
 }
 
-} // namespace Service::OLSC::NextendoIsland
+} // namespace Service::OLSC::OnlineIsland

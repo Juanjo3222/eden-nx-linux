@@ -82,7 +82,7 @@ ICommonStateGetter::ICommonStateGetter(Core::System& system_, std::shared_ptr<Ap
         {1000, nullptr, "BeginVrMode3d"}, //19.0.0+
         {1001, nullptr, "EndVrMode3d"}, //19.0.0+
         {1002, nullptr, "IsVrModeEnabled3d"}, //19.0.0+
-        {1031, D<&ICommonStateGetter::TryPopFromFriendInvitationStorageChannel>, "TryPopFromFriendInvitationStorageChannel"}, // Nextendo (as in Citron)
+        {1031, D<&ICommonStateGetter::TryPopFromFriendInvitationStorageChannel>, "TryPopFromFriendInvitationStorageChannel"}, // Online (as in Citron)
     };
     // clang-format on
 

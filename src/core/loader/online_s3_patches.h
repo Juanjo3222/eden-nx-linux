@@ -9,7 +9,7 @@
 
 #include "common/common_types.h"
 
-namespace Loader::NextendoS3Patches {
+namespace Loader::OnlineS3Patches {
 
 // Applies the verified catalog snapshot selected before this game launch. NPLN titles
 // have no built-in fallback. CTR/Demonware retains its exact-build built-in patches.
@@ -20,4 +20,4 @@ namespace Loader::NextendoS3Patches {
 std::vector<u8> ApplyIfMatch(const std::array<u8, 0x20>& build_id, std::vector<u8> nso,
                              std::string_view module_name, u64 title_id);
 
-} // namespace Loader::NextendoS3Patches
+} // namespace Loader::OnlineS3Patches

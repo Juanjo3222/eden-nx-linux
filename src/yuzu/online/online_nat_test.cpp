@@ -28,7 +28,7 @@
 #include "common/logging.h"
 #include "common/settings.h"
 
-namespace Nextendo::NatTest {
+namespace Online::NatTest {
 
 namespace {
 
@@ -271,11 +271,11 @@ struct NncsOutcome {
     bool consistent = false;
 };
 
-NncsOutcome ProbeNextendo() {
+NncsOutcome ProbeOnline() {
     NncsOutcome outcome;
     std::vector<Endpoint> targets;
-    for (const std::string& host : {Settings::values.nextendo_server_ip.GetValue(),
-                                    Settings::values.nextendo_nat_ip.GetValue()}) {
+    for (const std::string& host : {Settings::values.online_server_ip.GetValue(),
+                                    Settings::values.online_nat_ip.GetValue()}) {
         const auto ip = Resolve(host.c_str());
         if (!ip) {
             continue;
@@ -337,9 +337,9 @@ Result Run() {
 #endif
     Result result;
 
-    const auto nncs = ProbeNextendo();
-    result.nextendo = nncs.reachable ? NextendoReach::Reachable : NextendoReach::Unreachable;
-    result.nextendo_consistent_port = nncs.consistent;
+    const auto nncs = ProbeOnline();
+    result.online = nncs.reachable ? OnlineReach::Reachable : OnlineReach::Unreachable;
+    result.online_consistent_port = nncs.consistent;
 
     // Everything below uses ONE local socket, so the router keeps one mapping for it.
     UdpSocket socket;
@@ -456,7 +456,7 @@ Result Run() {
     } else {
         result.type = NatType::ConeUnknownFiltering;
     }
-    LOG_INFO(Frontend, "[Nextendo] NAT test: {} STUN replies, {} change-capable servers, type {}",
+    LOG_INFO(Frontend, "[Online] NAT test: {} STUN replies, {} change-capable servers, type {}",
              mapped.size(), change_servers.size(), static_cast<int>(result.type));
     return result;
 }
@@ -479,4 +479,4 @@ const char* SwitchLetter(NatType type) {
     return "?";
 }
 
-} // namespace Nextendo::NatTest
+} // namespace Online::NatTest

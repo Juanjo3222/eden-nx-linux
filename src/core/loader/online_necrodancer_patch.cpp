@@ -9,7 +9,7 @@
 #include "common/logging.h"
 #include "core/loader/online_necrodancer_patch.h"
 
-namespace Loader::NextendoNecroDancerPatch {
+namespace Loader::OnlineNecroDancerPatch {
 
 namespace {
 
@@ -40,12 +40,12 @@ std::vector<u8> ApplyIfMatch(u64 title_id, const std::array<u8, 0x20>& build_id,
     const std::size_t offset = kNsoHeaderSize + kUnlockOffset;
     if (nso.size() < offset + kNop.size() ||
         !std::equal(kUnlockCall.begin(), kUnlockCall.end(), nso.begin() + offset)) {
-        LOG_ERROR(Loader, "[Nextendo] NecroDancer: job release not found, fix skipped");
+        LOG_ERROR(Loader, "[Online] NecroDancer: job release not found, fix skipped");
         return nso;
     }
     std::memcpy(nso.data() + offset, kNop.data(), kNop.size());
-    LOG_INFO(Loader, "[Nextendo] NecroDancer: built-in job release fix applied");
+    LOG_INFO(Loader, "[Online] NecroDancer: built-in job release fix applied");
     return nso;
 }
 
-} // namespace Loader::NextendoNecroDancerPatch
+} // namespace Loader::OnlineNecroDancerPatch

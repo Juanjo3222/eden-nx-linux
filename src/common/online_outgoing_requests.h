@@ -11,7 +11,7 @@
 // The server never tells a client about its own outgoing friend requests (GetFriends() only
 // returns incoming ones), so this is purely a local record of friend codes the account has sent
 // a request to, kept so the UI can show "request sent" instead of going silent after Add Friend.
-namespace Common::NextendoOutgoingRequests {
+namespace Common::OnlineOutgoingRequests {
 
 struct Entry {
     std::string friend_code;
@@ -26,4 +26,4 @@ void Remove(const std::string& friend_code);
 // it's not pending anymore. Called after every friend-list refresh.
 void PruneAccepted(const std::vector<std::string>& current_friend_codes);
 
-} // namespace Common::NextendoOutgoingRequests
+} // namespace Common::OnlineOutgoingRequests

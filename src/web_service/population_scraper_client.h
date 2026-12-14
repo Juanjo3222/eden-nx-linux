@@ -8,6 +8,6 @@
 
 namespace WebService {
 
-std::optional<std::string> FetchNextendoPopulationJson();
+std::optional<std::string> FetchOnlinePopulationJson();
 
 } // namespace WebService

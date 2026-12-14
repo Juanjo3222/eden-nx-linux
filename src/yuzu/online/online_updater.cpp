@@ -100,20 +100,20 @@ bool IsWritable(const fs::path& dir) {
 
 } // namespace
 
-NextendoUpdater::NextendoUpdater(QWidget* parent) : QObject(parent), parent_widget(parent) {}
+OnlineUpdater::OnlineUpdater(QWidget* parent) : QObject(parent), parent_widget(parent) {}
 
-const char* NextendoUpdater::CurrentVersion() {
+const char* OnlineUpdater::CurrentVersion() {
     return NX_VERSION;
 }
 
-void NextendoUpdater::CheckInBackground() {
+void OnlineUpdater::CheckInBackground() {
 #if defined(_WIN32) && defined(ENABLE_WEB_SERVICE)
     // Give the window and the game list time to settle first.
     QTimer::singleShot(std::chrono::seconds(5), this, [this] { Check(false); });
 #endif
 }
 
-void NextendoUpdater::CheckInteractive() {
+void OnlineUpdater::CheckInteractive() {
 #if defined(_WIN32) && defined(ENABLE_WEB_SERVICE)
     Check(true);
 #else
@@ -122,7 +122,7 @@ void NextendoUpdater::CheckInteractive() {
 #endif
 }
 
-void NextendoUpdater::Check(bool interactive) {
+void OnlineUpdater::Check(bool interactive) {
 #ifdef ENABLE_WEB_SERVICE
     if (busy) {
         return;
@@ -146,7 +146,7 @@ void NextendoUpdater::Check(bool interactive) {
         busy = false;
         const auto [release, error] = watcher->result();
         if (!release) {
-            LOG_WARNING(Frontend, "[Nextendo] Update check failed: {}", error);
+            LOG_WARNING(Frontend, "[Online] Update check failed: {}", error);
             if (interactive) {
                 QMessageBox::warning(parent_widget, tr("Updates"),
                                      tr("Could not check for updates:\n%1")
@@ -179,7 +179,7 @@ void NextendoUpdater::Check(bool interactive) {
 #endif
 }
 
-void NextendoUpdater::Offer(const QString& tag, const QString& notes, bool interactive) {
+void OnlineUpdater::Offer(const QString& tag, const QString& notes, bool interactive) {
     if (QtCommon::system->IsPoweredOn()) {
         if (interactive) {
             QMessageBox::information(parent_widget, tr("Updates"),
@@ -212,7 +212,7 @@ void NextendoUpdater::Offer(const QString& tag, const QString& notes, bool inter
     }
 }
 
-void NextendoUpdater::DownloadAndInstall(const QString& tag) {
+void OnlineUpdater::DownloadAndInstall(const QString& tag) {
 #ifdef ENABLE_WEB_SERVICE
     const fs::path install_dir = QCoreApplication::applicationDirPath().toStdWString();
     if (!IsWritable(install_dir)) {
@@ -264,7 +264,7 @@ void NextendoUpdater::DownloadAndInstall(const QString& tag) {
         const fs::path work = fs::temp_directory_path(ec) / "eden-nx-update" / tag_std;
         fs::remove_all(work, ec);
         const fs::path staging = work / "package";
-        if (!Nextendo::Zip::ExtractToDirectory(bytes, staging)) {
+        if (!Online::Zip::ExtractToDirectory(bytes, staging)) {
             return {{}, "the downloaded package could not be extracted"};
         }
         if (!fs::exists(staging / MainExe)) {
@@ -331,7 +331,7 @@ void NextendoUpdater::DownloadAndInstall(const QString& tag) {
                              tr("The update helper could not be started."));
         return;
     }
-    LOG_INFO(Frontend, "[Nextendo] Update {} staged, restarting through the helper", tag_std);
+    LOG_INFO(Frontend, "[Online] Update {} staged, restarting through the helper", tag_std);
     emit QuitForUpdate();
 #else
     (void)tag;

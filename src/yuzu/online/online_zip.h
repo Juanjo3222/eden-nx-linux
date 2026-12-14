@@ -9,10 +9,10 @@
 #include <string>
 #include <vector>
 
-// In-memory ZIP helpers for the Nextendo frontend (BCAT packages, cloud saves), built on QuaZip,
+// In-memory ZIP helpers for the Online frontend (BCAT packages, cloud saves), built on QuaZip,
 // which Eden already bundles on every platform. Citron used libarchive (and PowerShell on
 // Windows) for the same job.
-namespace Nextendo::Zip {
+namespace Online::Zip {
 
 struct Entry {
     std::string name;  // path inside the archive, '/' separated, no trailing '/' for directories
@@ -37,4 +37,4 @@ bool ExtractToDirectory(std::span<const unsigned char> bytes, const std::filesys
 std::vector<unsigned char> Create(
     const std::vector<std::pair<std::string, std::vector<unsigned char>>>& files);
 
-} // namespace Nextendo::Zip
+} // namespace Online::Zip

@@ -7,7 +7,7 @@
 #include "common/logging.h"
 #include "core/loader/online_amongus_patch.h"
 
-namespace Loader::NextendoAmongUsPatch {
+namespace Loader::OnlineAmongUsPatch {
 
 namespace {
 
@@ -42,7 +42,7 @@ std::vector<u8> ApplyIfMatch(u64 title_id, std::vector<u8> nso) {
             continue;
         }
         if (found != 0) {
-            LOG_ERROR(Loader, "[Nextendo] Among Us: more than one UseDtls getter pattern, DTLS "
+            LOG_ERROR(Loader, "[Online] Among Us: more than one UseDtls getter pattern, DTLS "
                               "patch skipped");
             return nso;
         }
@@ -50,15 +50,15 @@ std::vector<u8> ApplyIfMatch(u64 title_id, std::vector<u8> nso) {
     }
 
     if (found == 0) {
-        LOG_ERROR(Loader, "[Nextendo] Among Us: UseDtls getter not found, DTLS patch skipped "
+        LOG_ERROR(Loader, "[Online] Among Us: UseDtls getter not found, DTLS patch skipped "
                           "(unsupported game version)");
         return nso;
     }
 
     std::memcpy(nso.data() + found, kPatch.data(), kPatch.size());
-    LOG_INFO(Loader, "[Nextendo] Among Us: plain-UDP patch applied at 0x{:X}",
+    LOG_INFO(Loader, "[Online] Among Us: plain-UDP patch applied at 0x{:X}",
              found - kNsoHeaderSize);
     return nso;
 }
 
-} // namespace Loader::NextendoAmongUsPatch
+} // namespace Loader::OnlineAmongUsPatch

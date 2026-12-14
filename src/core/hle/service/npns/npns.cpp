@@ -140,7 +140,7 @@ private:
         R_SUCCEED();
     }
 
-    // [Nextendo] These three were nullptr, which throws a guest-visible fatal (2010-0212) rather
+    // [Online] These three were nullptr, which throws a guest-visible fatal (2010-0212) rather
     // than a normal IPC error -- QLaunch's "Update" button on the Friends viewer calls this
     // family to force an immediate push-service state refresh, so pressing it threw an error
     // dialog every time. There is no real push-notification backend behind this yet, so this

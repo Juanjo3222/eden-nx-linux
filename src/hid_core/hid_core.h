@@ -68,7 +68,7 @@ public:
     void UnloadInputDevices();
 
     /// Blocks the guest from seeing new NPad button/stick state (used while a citron-side
-    /// overlay like the Nextendo Account dialog is reading the same physical controller during
+    /// overlay like the Online Account dialog is reading the same physical controller during
     /// gameplay, so it doesn't also drive the game underneath it) without touching input
     /// consumers that read the controller directly, like ControllerNavigation or hotkeys.
     void SetGuestInputSuspended(bool suspended) {

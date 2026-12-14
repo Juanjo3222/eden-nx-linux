@@ -8,7 +8,7 @@
 
 #include "common/common_types.h"
 
-namespace Loader::NextendoDungeons2Patch {
+namespace Loader::OnlineDungeons2Patch {
 
 // Applies the built-in Minecraft Dungeons II listen-host patch to its main NSO
 // ([NSOHeader][segments], the layout PatchManager::PatchNSO uses). It runs before mod patches so
@@ -16,4 +16,4 @@ namespace Loader::NextendoDungeons2Patch {
 std::vector<u8> ApplyIfMatch(u64 title_id, const std::array<u8, 0x20>& build_id,
                              std::vector<u8> nso);
 
-} // namespace Loader::NextendoDungeons2Patch
+} // namespace Loader::OnlineDungeons2Patch

@@ -839,17 +839,17 @@ struct Values {
     Setting<std::string> network_interface{linkage, std::string(), "network_interface",
                                            Category::Network};
     SwitchableSetting<bool> airplane_mode{linkage, false, "airplane_mode", Category::Network};
-    Setting<bool> enable_nextendo{linkage, false, "enable_nextendo", Category::Network};
-    Setting<std::string> nextendo_server_ip{linkage, "38.7.24.63", "nextendo_server_ip",
+    Setting<bool> enable_online{linkage, false, "enable_nextendo", Category::Network};
+    Setting<std::string> online_server_ip{linkage, "38.7.24.63", "nextendo_server_ip",
                                             Category::Network};
-    Setting<std::string> nextendo_nat_ip{linkage, "38.7.24.63", "nextendo_nat_ip",
+    Setting<std::string> online_nat_ip{linkage, "38.7.24.63", "nextendo_nat_ip",
                                          Category::Network};
-    Setting<std::string> nextendo_pid{linkage, "", "nextendo_pid", Category::Network};
+    Setting<std::string> online_pid{linkage, "", "nextendo_pid", Category::Network};
     // Set once the server/NAT addresses saved by older builds were moved to the current ones.
-    Setting<bool> nextendo_ip_migrated{linkage, false, "nextendo_ip_migrated", Category::Network};
+    Setting<bool> online_ip_migrated{linkage, false, "nextendo_ip_migrated", Category::Network};
     // Automatic pull-on-boot/push-on-stop cloud save sync. Off: the Online server has no cloud
     // saves yet, and the toggle is hidden until it does.
-    Setting<bool> nextendo_cloud_sync_enabled{linkage, false, "nextendo_cloud_sync_enabled",
+    Setting<bool> online_cloud_sync_enabled{linkage, false, "nextendo_cloud_sync_enabled",
                                               Category::Network};
 
     // WebService

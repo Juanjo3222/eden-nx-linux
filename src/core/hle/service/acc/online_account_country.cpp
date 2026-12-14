@@ -21,7 +21,7 @@
 
 namespace Service::Account {
 
-struct NextendoAccountCountryCache::State {
+struct OnlineAccountCountryCache::State {
     using Clock = std::chrono::steady_clock;
 
     State(Fetcher fetcher_, Timing timing_) : fetcher{std::move(fetcher_)}, timing{timing_} {}
@@ -59,7 +59,7 @@ struct NextendoAccountCountryCache::State {
         std::scoped_lock lock{mutex};
         asking = false;
 
-        std::string value = result ? NormalizeNextendoCountry(*result) : std::string{};
+        std::string value = result ? NormalizeOnlineCountry(*result) : std::string{};
         // Site unreachable: keep the last country known for this account.
         if (!result && has_value && pid == for_pid) {
             value = country;
@@ -84,15 +84,15 @@ struct NextendoAccountCountryCache::State {
     Clock::time_point at{};
 };
 
-NextendoAccountCountryCache::NextendoAccountCountryCache(Fetcher fetcher)
-    : NextendoAccountCountryCache(std::move(fetcher), Timing{}) {}
+OnlineAccountCountryCache::OnlineAccountCountryCache(Fetcher fetcher)
+    : OnlineAccountCountryCache(std::move(fetcher), Timing{}) {}
 
-NextendoAccountCountryCache::NextendoAccountCountryCache(Fetcher fetcher, Timing timing)
+OnlineAccountCountryCache::OnlineAccountCountryCache(Fetcher fetcher, Timing timing)
     : state{std::make_shared<State>(std::move(fetcher), timing)} {}
 
-NextendoAccountCountryCache::~NextendoAccountCountryCache() = default;
+OnlineAccountCountryCache::~OnlineAccountCountryCache() = default;
 
-std::string NextendoAccountCountryCache::Get(u64 pid) {
+std::string OnlineAccountCountryCache::Get(u64 pid) {
     std::unique_lock lock{state->mutex};
 
     if (state->has_value && state->pid == pid) {
@@ -109,15 +109,15 @@ std::string NextendoAccountCountryCache::Get(u64 pid) {
     return answered ? state->country : std::string{};
 }
 
-void NextendoAccountCountryCache::Prepare(u64 pid) {
+void OnlineAccountCountryCache::Prepare(u64 pid) {
     std::scoped_lock lock{state->mutex};
     if (!state->IsFresh(pid, State::Clock::now())) {
         State::StartLookup(state, pid);
     }
 }
 
-bool IsNextendoAccountCountryEnabled() {
-    const char* env = std::getenv("NEXTENDO_PAYS_COMPTE");
+bool IsOnlineAccountCountryEnabled() {
+    const char* env = std::getenv("ONLINE_PAYS_COMPTE");
     return env == nullptr || std::string_view{env} != "0";
 }
 
@@ -133,15 +133,15 @@ std::optional<std::string> FetchLinkedAccountCountry(u64 pid) {
 #ifdef ENABLE_WEB_SERVICE
     // The request carries the stored token: drop the answer if the link changed meanwhile, so one
     // account's country is never cached under another.
-    if (Common::NextendoAccount::GetPid() != pid) {
+    if (Common::OnlineAccount::GetPid() != pid) {
         return std::nullopt;
     }
-    auto country = WebService::NextendoApi::GetAccountCountry();
-    if (Common::NextendoAccount::GetPid() != pid) {
+    auto country = WebService::OnlineApi::GetAccountCountry();
+    if (Common::OnlineAccount::GetPid() != pid) {
         return std::nullopt;
     }
     if (!country) {
-        LOG_WARNING(Service_ACC, "[Nextendo] Account country lookup failed");
+        LOG_WARNING(Service_ACC, "[Online] Account country lookup failed");
     }
     return country;
 #else
@@ -150,17 +150,17 @@ std::optional<std::string> FetchLinkedAccountCountry(u64 pid) {
 #endif
 }
 
-NextendoAccountCountryCache& SharedCache() {
-    static NextendoAccountCountryCache cache{&FetchLinkedAccountCountry};
+OnlineAccountCountryCache& SharedCache() {
+    static OnlineAccountCountryCache cache{&FetchLinkedAccountCountry};
     return cache;
 }
 
 std::optional<u64> LinkedPidForCountry() {
-    if (!HasWebService || !IsNextendoAccountCountryEnabled() ||
-        !Common::NextendoAccount::IsLinked()) {
+    if (!HasWebService || !IsOnlineAccountCountryEnabled() ||
+        !Common::OnlineAccount::IsLinked()) {
         return std::nullopt;
     }
-    const u64 pid = Common::NextendoAccount::GetPid();
+    const u64 pid = Common::OnlineAccount::GetPid();
     if (pid == 0) {
         return std::nullopt;
     }
@@ -169,12 +169,12 @@ std::optional<u64> LinkedPidForCountry() {
 
 } // Anonymous namespace
 
-std::string GetNextendoAccountCountry() {
+std::string GetOnlineAccountCountry() {
     const auto pid = LinkedPidForCountry();
     return pid ? SharedCache().Get(*pid) : std::string{};
 }
 
-void PrepareNextendoAccountCountry() {
+void PrepareOnlineAccountCountry() {
     if (const auto pid = LinkedPidForCountry()) {
         SharedCache().Prepare(*pid);
     }

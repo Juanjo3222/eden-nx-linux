@@ -14,7 +14,7 @@
 #include "common/settings.h"
 #include "common/string_util.h"
 
-namespace Common::NextendoAccount {
+namespace Common::OnlineAccount {
 
 namespace {
 
@@ -34,14 +34,14 @@ std::filesystem::path FilePath() {
 // Same order acc.cpp's GetEffectivePid() uses, so a test instance presents one identity to
 // both the emulated account service and the game servers.
 u64 TestPid() {
-    const std::string setting = Settings::values.nextendo_pid.GetValue();
+    const std::string setting = Settings::values.online_pid.GetValue();
     if (!setting.empty()) {
         try {
             return std::stoull(setting);
         } catch (...) {
         }
     }
-    if (const char* env = std::getenv("NEXTENDO_PID"); env != nullptr && *env != '\0') {
+    if (const char* env = std::getenv("ONLINE_PID"); env != nullptr && *env != '\0') {
         try {
             return std::stoull(env);
         } catch (...) {
@@ -51,7 +51,7 @@ u64 TestPid() {
 }
 
 std::string TestUsername(u64 pid) {
-    if (const char* env = std::getenv("NEXTENDO_USERNAME"); env != nullptr && *env != '\0') {
+    if (const char* env = std::getenv("ONLINE_USERNAME"); env != nullptr && *env != '\0') {
         return env;
     }
     return fmt::format("player{}", pid); // what the servers name an unverified PID
@@ -210,4 +210,4 @@ void WriteGuestBridge(const std::filesystem::path& sdmc_root) {
     void(FS::WriteStringToFile(bridge_path, FS::FileType::TextFile, contents));
 }
 
-} // namespace Common::NextendoAccount
+} // namespace Common::OnlineAccount
