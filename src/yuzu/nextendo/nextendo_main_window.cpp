@@ -227,7 +227,7 @@ void MainWindow::NextendoConnectMenu() {
     connect(nextendo_menu->addAction(tr("Check for &Updates...")), &QAction::triggered, this,
             [this] { nextendo_updater->CheckInteractive(); });
 
-    // Account entry at the right of the menu bar: picture, name and pending requests.
+    // Account entry in the status bar: picture, name and pending requests.
     nextendo_account_button = new QToolButton(this);
     nextendo_account_button->setObjectName(QStringLiteral("OnlineAccountButton"));
     nextendo_account_button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -236,7 +236,7 @@ void MainWindow::NextendoConnectMenu() {
     nextendo_account_button->setCursor(Qt::PointingHandCursor);
     nextendo_account_button->setStyleSheet(
         QStringLiteral("#OnlineAccountButton { padding: 1px 8px 1px 4px; border-radius: 6px; }"));
-    ui->menubar->setCornerWidget(nextendo_account_button, Qt::TopRightCorner);
+    statusBar()->addPermanentWidget(nextendo_account_button);
     connect(nextendo_account_button, &QToolButton::clicked, this, [this] {
         NextendoOpenAccountPage(Common::NextendoAccount::IsLinked() &&
                                         nextendo_controller->PendingRequests() > 0
@@ -519,8 +519,9 @@ void MainWindow::NextendoUpdateAccountButton() {
         // A small count badge in the highlight color, top-right of the picture.
         QPainter painter(&icon);
         painter.setRenderHint(QPainter::Antialiasing);
-        const qreal side = icon.width() * 0.5;
-        const QRectF badge(icon.width() - side, 0, side, side);
+        const qreal width = icon.deviceIndependentSize().width();
+        const qreal side = width * 0.5;
+        const QRectF badge(width - side, 0, side, side);
         painter.setPen(Qt::NoPen);
         painter.setBrush(palette().color(QPalette::Highlight));
         painter.drawEllipse(badge);

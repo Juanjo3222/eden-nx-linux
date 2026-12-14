@@ -100,7 +100,7 @@ void AddStatusDot(QPixmap& avatar, int status, const QPalette& palette) {
     if (avatar.isNull()) {
         return;
     }
-    const qreal pixels = avatar.width();
+    const qreal pixels = avatar.deviceIndependentSize().width();
     const qreal dot = qMax<qreal>(6.0, pixels * 0.28);
     const qreal ring = qMax<qreal>(1.5, dot * 0.18);
 

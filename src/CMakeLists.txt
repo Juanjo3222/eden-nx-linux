@@ -7,6 +7,9 @@
 # Enable modules to include each other's files
 include_directories(.)
 
+# Release version shared by the Online client and the updater.
+set(NX_VERSION "dev" CACHE STRING "Eden build version (vX.Y.Z for releases)")
+
 # Dynarmic
 if ((ARCHITECTURE_x86_64 OR ARCHITECTURE_arm64 OR ARCHITECTURE_riscv64) AND NOT YUZU_STATIC_ROOM)
     add_subdirectory(dynarmic)

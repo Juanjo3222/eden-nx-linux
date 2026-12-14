@@ -15,6 +15,7 @@
 #include <QFileDialog>
 #include <QFontMetrics>
 #include <QFrame>
+#include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QImage>
@@ -38,6 +39,7 @@
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QtConcurrentRun>
 
 #include "common/nextendo_account.h"
 #include "core/core.h"
@@ -739,6 +741,9 @@ void NextendoAccountDialog::OnLinkStateChanged() {
         preview = {};
         preview_card->setVisible(false);
         lookup_input->clear();
+        username_edit->clear();
+        username_save->setEnabled(false);
+        bio_edit->clear();
         const bool waiting = controller->SignInInProgress();
         sign_in_button->setEnabled(!waiting);
         sign_in_button->setText(waiting ? tr("Waiting for your browser...")
@@ -1210,43 +1215,69 @@ void NextendoAccountDialog::ChoosePicture() {
     if (path.isEmpty()) {
         return;
     }
-    QImageReader reader(path);
-    reader.setAutoTransform(true);
-    const QImage image = reader.read();
-    if (image.isNull()) {
-        ShowMessage(tr("This file isn't a picture Eden can read."), true);
-        return;
-    }
-
-    // Square, centered, 512 px: small to send, and the server keeps a 256 px square anyway.
-    const int side = std::min(image.width(), image.height());
-    const QImage square =
-        image.copy((image.width() - side) / 2, (image.height() - side) / 2, side, side)
-            .scaled(512, 512, Qt::KeepAspectRatio, Qt::SmoothTransformation)
-            .convertToFormat(QImage::Format_RGB888);
-    QByteArray jpeg;
-    {
-        QBuffer buffer(&jpeg);
-        buffer.open(QIODevice::WriteOnly);
-        square.save(&buffer, "JPG", 90);
-    }
-
-    profile_avatar->setPixmap(OnlineUi::Avatar(QPixmap::fromImage(square), QString{}, 112,
-                                               palette(), devicePixelRatioF()));
-    ShowMessage(tr("Uploading your picture..."));
-    RunAsync(
-        [bytes = std::vector<u8>(jpeg.begin(), jpeg.end())] {
-            return Api::UploadProfilePicture(bytes);
-        },
-        [this](const QString& error) {
-            if (!error.isEmpty()) {
-                ShowMessage(error, true);
-                LoadProfileFields();
+    using Picture = std::pair<QImage, QByteArray>;
+    auto* task = new QFutureWatcher<Picture>(this);
+    const auto generation = Common::NextendoAccount::GetGeneration();
+    connect(task, &QFutureWatcher<Picture>::finished, this, [this, task, generation] {
+        auto [image, jpeg] = task->result();
+        task->deleteLater();
+        if (generation != Common::NextendoAccount::GetGeneration()) {
+            return;
+        }
+        if (jpeg.isEmpty()) {
+            ShowMessage(tr("This file isn't a picture Eden can read."), true);
+            return;
+        }
+        auto* preview_window = new QMessageBox(this);
+        preview_window->setAttribute(Qt::WA_DeleteOnClose);
+        preview_window->setWindowTitle(tr("Profile picture"));
+        preview_window->setText(tr("Use this picture for your Online profile?"));
+        preview_window->setIconPixmap(OnlineUi::Avatar(QPixmap::fromImage(image), QString{}, 112,
+                                                        palette(), devicePixelRatioF()));
+        auto* use_picture = preview_window->addButton(tr("Use picture"), QMessageBox::AcceptRole);
+        preview_window->addButton(QMessageBox::Cancel);
+        connect(use_picture, &QPushButton::clicked, this, [this, generation, jpeg] {
+            if (generation != Common::NextendoAccount::GetGeneration()) {
                 return;
             }
-            ShowMessage(tr("Profile picture updated."));
-            controller->RefreshAccount();
+            ShowMessage(tr("Uploading your picture..."));
+            RunAsync(
+                [bytes = std::vector<u8>(jpeg.begin(), jpeg.end())] {
+                    return Api::UploadProfilePicture(bytes);
+                },
+                [this](const QString& error) {
+                    if (!error.isEmpty()) {
+                        ShowMessage(error, true);
+                        return;
+                    }
+                    ShowMessage(tr("Profile picture updated."));
+                    controller->RefreshAccount();
+                });
         });
+        preview_window->setWindowModality(Qt::WindowModal);
+        preview_window->show();
+    });
+    task->setFuture(QtConcurrent::run([path]() -> Picture {
+        QImageReader reader(path);
+        reader.setAutoTransform(true);
+        const QImage original = reader.read();
+        if (original.isNull()) {
+            return {};
+        }
+        const int side = std::min(original.width(), original.height());
+        auto image = original
+                         .copy((original.width() - side) / 2, (original.height() - side) / 2, side,
+                               side)
+                         .scaled(512, 512, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                         .convertToFormat(QImage::Format_RGB888);
+        QByteArray jpeg;
+        QBuffer buffer(&jpeg);
+        if (!buffer.open(QIODevice::WriteOnly) || !image.save(&buffer, "JPG", 90)) {
+            return {};
+        }
+        buffer.close();
+        return {std::move(image), std::move(jpeg)};
+    }));
 }
 
 void NextendoAccountDialog::RemovePicture() {

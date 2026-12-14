@@ -779,6 +779,10 @@ void WebBrowser::ExecuteOffline() {
 
 void WebBrowser::ExecuteShare() {
 #ifdef ENABLE_WEB_SERVICE
+    if (!WebService::NextendoApi::Features::SharePosts) {
+        WebBrowserExit(WebExitReason::EndButtonPressed);
+        return;
+    }
     namespace fs = std::filesystem;
     // The game saves the post image to the album right before opening the applet
     // (ApplicationAlbumEntry TLV 0x26); take the newest screenshot saved in the last 30 s.

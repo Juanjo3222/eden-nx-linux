@@ -500,8 +500,6 @@ target_link_libraries(yuzu PRIVATE OpenSSL::SSL OpenSSL::Crypto SDL2::SDL2)
 
 create_target_directory_groups(yuzu)
 
-# [Nextendo] Release version shown by the self-updater (set by CI from the git tag).
-set(NX_VERSION "dev" CACHE STRING "Nextendo build version (vX.Y.Z for releases)")
 target_compile_definitions(yuzu PRIVATE NX_VERSION="${NX_VERSION}")
 if (WIN32)
     target_link_libraries(yuzu PRIVATE ws2_32) # NAT test sockets

@@ -31,7 +31,6 @@
 #include "common/hex_util.h"
 #include "common/logging.h"
 #include "common/nextendo_account.h"
-#include "common/scm_rev.h"
 #include "common/string_util.h"
 #include "web_service/nextendo_api.h"
 
@@ -54,6 +53,7 @@ constexpr const char* ClientId = AppClientId;
 constexpr int TimeoutSeconds = 15;
 constexpr int ShortTimeoutSeconds = 3;
 constexpr auto UnknownAvatarLifetime = std::chrono::minutes(5);
+std::mutex presence_mutex;
 
 constexpr const char* UnreachableMessage = "Could not reach the Online server.";
 constexpr const char* NotSignedInMessage = "You are not signed in.";
@@ -279,13 +279,7 @@ std::optional<std::string> SanitizeBaseUrl(std::string raw) {
 }
 
 const std::string& UserAgent() {
-    static const std::string agent = [] {
-        std::string version = Common::g_build_version;
-        if (version.empty()) {
-            version = "dev";
-        }
-        return fmt::format("Eden/{}", version);
-    }();
+    static const std::string agent = "Eden/" NX_VERSION;
     return agent;
 }
 
@@ -619,6 +613,7 @@ void RevokeSession(const std::string& token) {
     if (token.empty()) {
         return;
     }
+    std::lock_guard lock{presence_mutex};
     httplib::Client client{BaseUrl()};
     Configure(client, ShortTimeoutSeconds);
     httplib::Headers headers = BaseHeaders();
@@ -1099,6 +1094,7 @@ std::optional<std::vector<u8>> CachedAvatar(u64 pid) {
 // ---- Presence and public ----------------------------------------------------------------------
 
 void PushPresence(s32 status, const std::string& title_id, const std::string& game) {
+    std::lock_guard lock{presence_mutex};
     const std::string token = Common::NextendoAccount::GetToken();
     if (token.empty()) {
         return;
@@ -1117,7 +1113,12 @@ void PushPresence(s32 status, const std::string& title_id, const std::string& ga
     // A replacement character instead of throwing on a name that isn't valid UTF-8.
     const std::string payload =
         body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
-    const auto result = Send("POST", "/api/presence", payload, token);
+    // Keep heartbeats independent from the profile and friends requests.
+    httplib::Client client{BaseUrl()};
+    Configure(client, ShortTimeoutSeconds);
+    auto headers = BaseHeaders();
+    headers.emplace("Authorization", "Bearer " + token);
+    const auto result = client.Post("/api/presence", headers, payload, "application/json");
     if (ClearSessionIfRejected(result, token)) {
         return;
     }
