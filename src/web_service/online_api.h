@@ -90,6 +90,16 @@ void RevokeSession(const std::string& token);
 // Uses the stored account token. Answers only about the caller's own account.
 OnlineStatus GetOnlineStatus();
 
+// A short-lived proof, signed by the account server, that the signed-in account is playing
+// `title_id`. Game servers trust only this, so it rides inside the id_token (claim "gt").
+struct GameToken {
+    bool ok = false;
+    std::string token;
+    s64 expires_in = 0; // seconds
+};
+// POST /api/game-token with the stored token. Empty when signed out or the server says no.
+GameToken GetGameToken(u64 title_id);
+
 struct Me {
     bool ok = false;
     bool signed_out = false; // the server rejected the token; the session was cleared

@@ -714,6 +714,32 @@ OnlineStatus GetOnlineStatus() {
     return out;
 }
 
+GameToken GetGameToken(u64 title_id) {
+    GameToken out;
+    const std::string token = Common::OnlineAccount::GetToken();
+    if (token.empty() || title_id == 0) {
+        return out;
+    }
+    const std::string body = fmt::format(R"({{"title_id":"{:016x}"}})", title_id);
+    const auto result = Send("POST", "/api/game-token", body, token);
+    if (ClearSessionIfRejected(result, token) || !result) {
+        return out;
+    }
+    if (result->status != 200) {
+        LOG_WARNING(WebService, "Online game token refused: HTTP {} {}", result->status,
+                    ErrorCodeFrom(result->body));
+        return out;
+    }
+    try {
+        const auto json = nlohmann::json::parse(result->body);
+        out.token = JsonValue<std::string>(json, "token", {});
+        out.expires_in = JsonValue<s64>(json, "expires_in", 0);
+        out.ok = !out.token.empty() && out.expires_in > 0;
+    } catch (const nlohmann::json::exception&) {
+    }
+    return out;
+}
+
 Me GetMe() {
     Me out;
 

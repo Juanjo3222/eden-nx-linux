@@ -46,6 +46,7 @@
 #include "core/hle/service/acc/acc_u1.h"
 #include "core/hle/service/acc/async_context.h"
 #include "core/hle/service/acc/errors.h"
+#include "web_service/online_api.h"
 #include "core/hle/service/acc/profile_manager.h"
 #include "core/hle/service/cmif_serialization.h"
 #include "core/hle/service/glue/glue_manager.h"
@@ -272,7 +273,8 @@ u64 ConfiguredTestPid() {
     return 0;
 }
 
-std::string BuildIdToken(const std::string& installed_version, u64 program_id) {
+std::string BuildIdToken(const std::string& installed_version, u64 program_id,
+                         const std::string& game_token) {
     const auto now = std::chrono::duration_cast<std::chrono::seconds>(
                          std::chrono::system_clock::now().time_since_epoch())
                          .count();
@@ -287,6 +289,12 @@ std::string BuildIdToken(const std::string& installed_version, u64 program_id) {
         !Common::OnlineAccount::IsLinked() && test_pid != 0) {
         // Unsigned test identity; NPLN servers only honour it in the bare-PID test range.
         nnex_claim = fmt::format(R"("npid":"{}",)", test_pid);
+    }
+    // The account proof game servers check: a short token the account server signed for this
+    // account and this game. This token's own signature is only for the console's schema check.
+    // The value is a JWT (base64url and dots), so it needs no JSON escaping.
+    if (!game_token.empty()) {
+        nnex_claim += fmt::format(R"("gt":"{}",)", game_token);
     }
 
     // [Online] The console's own nnAccount module expects a "nintendo" claim dictionary
@@ -351,9 +359,24 @@ std::vector<u8> GetIdTokenBytes(Core::System& system) {
                      "[Online] Classics authentication scope: title={:016X} version_present={}",
                      program_id, !installed_version.empty());
         }
-        const std::string token = BuildIdToken(installed_version, program_id);
+        // Signed in and in a game: ask the account server for that game's token. It lives
+        // 15 minutes, so the id_token is rebuilt a minute before it runs out.
+        std::string game_token;
+        auto lifetime = std::chrono::seconds{2 * 60 * 60};
+        if (Common::OnlineAccount::IsLinked() && program_id != 0) {
+            const auto gt = WebService::OnlineApi::GetGameToken(program_id);
+            if (gt.ok) {
+                game_token = gt.token;
+                lifetime = std::chrono::seconds{std::max<s64>(gt.expires_in - 60, 30)};
+            } else {
+                // No proof: game servers will refuse the login, so try again soon.
+                lifetime = std::chrono::seconds{30};
+                LOG_WARNING(Service_ACC, "[Online] No game token for {:016X}", program_id);
+            }
+        }
+        const std::string token = BuildIdToken(installed_version, program_id, game_token);
         cached.assign(token.begin(), token.end());
-        expiry = now + std::chrono::hours{2};
+        expiry = now + lifetime;
         cached_generation = generation;
         cached_version = installed_version;
         cached_test_pid = test_pid;
