@@ -22,7 +22,7 @@ bool g_loaded = false;
 std::vector<Entry> g_entries;
 
 std::filesystem::path FilePath() {
-    return FS::GetEdenPath(FS::EdenPath::ConfigDir) / "nextendo_outgoing_requests.txt";
+    return FS::GetEdenPath(FS::EdenPath::ConfigDir) / "online_outgoing_requests.txt";
 }
 
 // Caller holds g_mutex.

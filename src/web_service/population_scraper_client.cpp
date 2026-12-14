@@ -44,7 +44,7 @@ std::optional<std::string> FetchOnlinePopulationJson() {
 
     const auto result = client.Get("/CollectingW/nextendo-population/main/data/population.json");
     if (!result || result->status != 200) {
-        LOG_WARNING(WebService, "nextendo-population fetch failed (HTTP {})",
+        LOG_WARNING(WebService, "population fetch failed (HTTP {})",
                     result ? result->status : 0);
         return std::nullopt;
     }

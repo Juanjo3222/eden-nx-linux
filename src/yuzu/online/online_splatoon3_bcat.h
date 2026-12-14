@@ -91,9 +91,9 @@ inline bool Install(std::span<const unsigned char> bytes, const std::filesystem:
         }
     }
     auto stage = target;
-    stage += ".nextendo-stage";
+    stage += ".online-stage";
     auto backup = target;
-    backup += ".nextendo-backup";
+    backup += ".online-backup";
     // Recover an interrupted promotion before beginning another one.
     if (!std::filesystem::exists(target) && std::filesystem::exists(backup)) {
         std::filesystem::rename(backup, target);

@@ -302,7 +302,7 @@ fs::path StoreDir() {
 }
 
 fs::path StorePath() {
-    return StoreDir() / "nextendo_olsc.json";
+    return StoreDir() / "online_olsc.json";
 }
 
 nlohmann::json LoadStore() {

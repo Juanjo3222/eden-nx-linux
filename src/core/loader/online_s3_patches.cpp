@@ -74,7 +74,7 @@ constexpr std::array<KnownBuild, 1> kKnownBuilds{{
 
 FileSys::VirtualFile MakeIpsFile(std::span<const u8> bytes) {
     return std::make_shared<FileSys::VectorVfsFile>(std::vector<u8>(bytes.begin(), bytes.end()),
-                                                     "nextendo_s3.ips32");
+                                                     "online_s3.ips32");
 }
 
 // Applies one patch, logging (not throwing) on failure -- a patch that can't apply shouldn't

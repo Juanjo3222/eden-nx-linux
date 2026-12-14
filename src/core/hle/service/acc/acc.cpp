@@ -62,7 +62,7 @@ constexpr const char* BaasIssuer = "https://e0d67c509fb203858ebcb2fe3f88c2aa.baa
 constexpr const char* BaasJku =
     "https://e0d67c509fb203858ebcb2fe3f88c2aa.baas.nintendo.com/1.0.0/certificates";
 constexpr const char* BaasAudience = "ed9e2f05d286f7b8";
-constexpr const char* BaasKeyId = "nextendo-baas-key-1";
+constexpr const char* BaasKeyId = "online-baas-key-1";
 
 std::string Base64UrlEncode(std::span<const u8> data) {
     static constexpr std::string_view alphabet =
@@ -112,7 +112,7 @@ EVP_PKEY* GetBaasSigningKey() {
         if (const char* env = std::getenv("ONLINE_BAAS_SIGNING_KEY"); env && *env) {
             pem = env;
         } else if (const auto file = Common::FS::ReadStringFromFile(
-                       std::filesystem::path{"nextendo_baas.pem"}, Common::FS::FileType::TextFile);
+                       std::filesystem::path{"online_baas.pem"}, Common::FS::FileType::TextFile);
                    !file.empty()) {
             pem = file;
         }
@@ -134,7 +134,7 @@ EVP_PKEY* GetBaasSigningKey() {
         // No key supplied: reuse a persisted auto-generated one so the identity (and its
         // public JWK) stays stable across launches instead of a fresh key every process start.
         const auto auto_key_path =
-            Common::FS::GetEdenPath(Common::FS::EdenPath::KeysDir) / "nextendo_baas_auto.pem";
+            Common::FS::GetEdenPath(Common::FS::EdenPath::KeysDir) / "online_baas_auto.pem";
         if (const auto existing =
                 Common::FS::ReadStringFromFile(auto_key_path, Common::FS::FileType::TextFile);
             existing.find("BEGIN") != std::string::npos) {
@@ -1179,7 +1179,7 @@ public:
         }
         std::random_device rd;
         std::uniform_int_distribution<int> nibble(0, 15);
-        code = "nextendo-";
+        code = "online-";
         for (int i = 0; i < 32; ++i) {
             code += "0123456789abcdef"[nibble(rd)];
         }

@@ -29,18 +29,18 @@ inline constexpr std::size_t MaxSize = 32 * 1024 * 1024;
 inline constexpr std::size_t MaxEntries = 512;
 // Same limit as the BCAT DirectoryName / FileName (32 bytes, NUL included).
 inline constexpr std::size_t MaxNameLength = 31;
-inline constexpr std::string_view HashFileName = ".nextendo_bcat_hash";
+inline constexpr std::string_view HashFileName = ".online_bcat_hash";
 inline std::mutex InstallMutex;
 
 inline std::filesystem::path StagePath(const std::filesystem::path& target) {
     auto path = target;
-    path += ".nextendo-stage";
+    path += ".online-stage";
     return path;
 }
 
 inline std::filesystem::path BackupPath(const std::filesystem::path& target) {
     auto path = target;
-    path += ".nextendo-backup";
+    path += ".online-backup";
     return path;
 }
 

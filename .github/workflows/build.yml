@@ -31,7 +31,7 @@ jobs:
         shell: bash
         env:
           # The older name still works until the secret is renamed on GitHub.
-          ONLINE_CLIENT_ID: ${{ secrets.ONLINE_CLIENT_ID || secrets.NEXTENDO_CLIENT_ID }}
+          ONLINE_CLIENT_ID: ${{ secrets.ONLINE_CLIENT_ID }}
         run: |
           if [ -z "$ONLINE_CLIENT_ID" ]; then
             echo "::error::ONLINE_CLIENT_ID secret is not set; the build would ship unauthenticated"
@@ -86,18 +86,18 @@ jobs:
           @($files) + 'tools\nx-manifest.txt' | Set-Content -Encoding utf8 tools/nx-manifest.txt
           Pop-Location
           Get-ChildItem dist-win -Recurse -File | Select-Object -ExpandProperty FullName
-          Compress-Archive -Path dist-win/* -DestinationPath eden-nextendo-windows-x64.zip
+          Compress-Archive -Path dist-win/* -DestinationPath eden-windows-x64.zip
           # Debug symbols, shipped separately so crash offsets can be resolved
           New-Item -ItemType Directory -Force dist-pdb | Out-Null
           Copy-Item build/bin/*.pdb dist-pdb
-          Compress-Archive -Path dist-pdb/* -DestinationPath eden-nextendo-windows-x64-symbols.zip
+          Compress-Archive -Path dist-pdb/* -DestinationPath eden-windows-x64-symbols.zip
 
       - uses: actions/upload-artifact@v4
         with:
-          name: eden-nextendo-windows-x64
+          name: eden-windows-x64
           path: |
-            eden-nextendo-windows-x64.zip
-            eden-nextendo-windows-x64-symbols.zip
+            eden-windows-x64.zip
+            eden-windows-x64-symbols.zip
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

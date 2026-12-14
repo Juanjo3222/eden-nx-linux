@@ -110,11 +110,11 @@ std::filesystem::path BcatDir(const std::string& title_id_hex) {
 }
 
 std::filesystem::path ByamlSkipPath() {
-    return Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "nextendo_byaml_skip.txt";
+    return Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "online_byaml_skip.txt";
 }
 
 [[maybe_unused]] std::filesystem::path OnlineByamlHashPath(const std::string& title_id_hex) {
-    return BcatDir(title_id_hex) / ".nextendo_bcat_hash";
+    return BcatDir(title_id_hex) / ".online_bcat_hash";
 }
 
 [[maybe_unused]] std::string OnlineByamlReadHash(const std::string& title_id_hex) {
@@ -855,7 +855,7 @@ bool MainWindow::OnlineByamlInstalled(u64 title_id) const {
         std::error_code ec;
         for (auto it = std::filesystem::recursive_directory_iterator(bcat_dir, ec);
              !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
-            if (it->is_regular_file(ec) && it->path().filename() != ".nextendo_bcat_hash") {
+            if (it->is_regular_file(ec) && it->path().filename() != ".online_bcat_hash") {
                 return true;
             }
         }

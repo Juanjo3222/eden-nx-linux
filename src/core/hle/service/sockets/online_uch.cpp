@@ -202,7 +202,7 @@ bool ObserveLoginBody(std::string_view json_body) {
     if (root.is_discarded() || !root.is_object()) {
         return false;
     }
-    const auto extension = root.find("nextendoTransport");
+    const auto extension = root.find("onlineTransport");
     if (extension == root.end() || !extension->is_object()) {
         return false;
     }

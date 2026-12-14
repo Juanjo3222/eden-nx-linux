@@ -40,7 +40,7 @@ namespace fs = std::filesystem;
 
 constexpr const char* RepoOwner = "denebblue";
 constexpr const char* RepoName = "eden-nx";
-constexpr const char* PackageAsset = "eden-nextendo-windows-x64.zip";
+constexpr const char* PackageAsset = "eden-windows-x64.zip";
 constexpr const char* HelperName = "eden-nx-updater.exe";
 constexpr const char* MainExe = "eden.exe";
 

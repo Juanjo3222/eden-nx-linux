@@ -160,7 +160,7 @@ struct Values {
     Setting<bool> enable_discord_presence{linkage, false, "enable_discord_presence", Category::Ui};
 
     // Online Network: friend online/offline/request notifications (game invites always show).
-    Setting<bool> online_notifications_enabled{linkage, true, "nextendo_notifications_enabled",
+    Setting<bool> online_notifications_enabled{linkage, true, "online_notifications_enabled",
                                                  Category::Ui};
 
     // logging

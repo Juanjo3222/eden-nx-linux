@@ -28,7 +28,7 @@ std::string g_token;
 u64 g_generation = 0;
 
 std::filesystem::path FilePath() {
-    return FS::GetEdenPath(FS::EdenPath::ConfigDir) / "nextendo_account.txt";
+    return FS::GetEdenPath(FS::EdenPath::ConfigDir) / "online_account.txt";
 }
 
 // Same order acc.cpp's GetEffectivePid() uses, so a test instance presents one identity to
@@ -198,7 +198,7 @@ void WriteGuestBridge(const std::filesystem::path& sdmc_root) {
         }
     }
 
-    const auto bridge_path = sdmc_root / "config" / "nextendo" / "session.txt";
+    const auto bridge_path = sdmc_root / "config" / "online" / "session.txt";
     if (pid == 0) {
         void(FS::RemoveFile(bridge_path)); // not linked -- clear any stale bridge
         return;

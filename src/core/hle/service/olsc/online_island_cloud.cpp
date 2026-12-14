@@ -100,7 +100,6 @@ Outcome UploadLocked(u64 title_id, const fs::path& save_dir, const std::string& 
     const std::vector<u8> custom = DecodeCustom(entry.custom);
 
     std::vector<std::pair<std::string, std::string>> headers{
-        {"X-Nextendo-Device", DeviceId()},
         {"X-Save-Device", DeviceId()},
     };
     if (!custom.empty()) {
@@ -139,7 +138,7 @@ Outcome DownloadLocked(u64 title_id, const fs::path& save_dir, const std::string
     }
 
     const auto resp = WebService::OnlineApi::IslandRequest(
-        "GET", TitleHex(title_id), "", {}, {{"X-Nextendo-Device", DeviceId()}}, 180);
+        "GET", TitleHex(title_id), "", {}, {{"X-Save-Device", DeviceId()}}, 180);
     if (resp.status != 200) {
         LOG_WARNING(Service_OLSC, "[Online] island: download HTTP {}", resp.status);
         return resp.status == 204 ? Outcome::Refused : FromStatus(resp.status);
@@ -147,7 +146,7 @@ Outcome DownloadLocked(u64 title_id, const fs::path& save_dir, const std::string
     const std::span<const u8> zip{reinterpret_cast<const u8*>(resp.body.data()),
                                   resp.body.size()};
 
-    const Outcome replaced = ReplaceIsland(save_dir, zip, ConfigDir() / "nextendo_island_backups",
+    const Outcome replaced = ReplaceIsland(save_dir, zip, ConfigDir() / "online_island_backups",
                                            TitleHex(title_id));
     if (replaced != Outcome::Ok) {
         LOG_WARNING(Service_OLSC, "[Online] island: restore not applied ({}), local island kept",
@@ -189,7 +188,7 @@ std::string DeviceId() {
     if (!id.empty()) {
         return id;
     }
-    const fs::path p = ConfigDir() / "nextendo_device_id.txt";
+    const fs::path p = ConfigDir() / "online_device_id.txt";
     std::string hex;
     {
         std::ifstream in(p);
@@ -231,7 +230,7 @@ std::pair<Outcome, CloudIsland> GetMeta(u64 title_id) {
         return {Outcome::Unavailable, {}};
     }
     const auto resp = WebService::OnlineApi::IslandRequest(
-        "GET", TitleHex(title_id), "/meta", {}, {{"X-Nextendo-Device", DeviceId()}}, 20);
+        "GET", TitleHex(title_id), "/meta", {}, {{"X-Save-Device", DeviceId()}}, 20);
     if (resp.status != 200) {
         LOG_WARNING(Service_OLSC, "[Online] island: meta HTTP {}", resp.status);
         return {FromStatus(resp.status), {}};
