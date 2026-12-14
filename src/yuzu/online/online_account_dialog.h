@@ -59,6 +59,7 @@ private:
     QWidget* BuildSignedIn();
     QWidget* BuildRail();
     QWidget* BuildFriendsPage();
+    QWidget* BuildFriendDetail(QWidget* parent);
     QWidget* BuildRequestsPage();
     QWidget* BuildAddFriendPage();
     QWidget* BuildProfilePage();
@@ -73,6 +74,9 @@ private:
     void UpdateCounts();
     void ApplyFriendFilter();
     void ShowFriendMenu(const QPoint& pos);
+    void ShowFriendDetail();
+    const WebService::OnlineApi::Friend* SelectedFriend() const;
+    void RemoveFriend(u64 pid, const QString& name);
     void ShowMessage(const QString& text, bool error = false);
 
     // Add friend
@@ -118,6 +122,7 @@ private:
     QLabel* requests_badge = nullptr;
     QLabel* me_avatar = nullptr;
     QLabel* me_name = nullptr;
+    QLabel* me_badge = nullptr;
     QLabel* me_status = nullptr;
 
     // Content
@@ -133,6 +138,17 @@ private:
     QStackedWidget* friend_results = nullptr;
     QListWidget* friends_list = nullptr;
     QLabel* friends_empty = nullptr;
+    QFrame* friend_detail = nullptr;
+    QStackedWidget* detail_stack = nullptr;
+    QLabel* detail_avatar = nullptr;
+    QLabel* detail_name = nullptr;
+    QLabel* detail_badge = nullptr;
+    QLabel* detail_code = nullptr;
+    QLabel* detail_status = nullptr;
+    QLabel* detail_about = nullptr;
+    QLabel* detail_bio = nullptr;
+    QPushButton* detail_remove = nullptr;
+    u64 selected_friend = 0;
 
     // Requests
     QLabel* requests_lede = nullptr;
@@ -147,6 +163,7 @@ private:
     QFrame* preview_card = nullptr;
     QLabel* preview_avatar = nullptr;
     QLabel* preview_name = nullptr;
+    QLabel* preview_badge = nullptr;
     QLabel* preview_code = nullptr;
     QLabel* preview_bio = nullptr;
     QPushButton* preview_action = nullptr;
@@ -156,6 +173,7 @@ private:
     // Profile
     QLabel* profile_avatar = nullptr;
     QLabel* profile_name = nullptr;
+    QLabel* profile_badge = nullptr;
     QLabel* profile_code = nullptr;
     QPushButton* remove_picture_button = nullptr;
     QLineEdit* username_edit = nullptr;

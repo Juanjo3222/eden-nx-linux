@@ -26,7 +26,10 @@
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include <QLinearGradient>
 #include <QPainter>
+#include <QPainterPath>
+#include <QRadialGradient>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
@@ -127,6 +130,7 @@ constexpr int kRowAvatarSize = 40;
 constexpr int kRailAvatarSize = 36;
 constexpr int kProfileAvatarSize = 88;
 constexpr int kPreviewAvatarSize = 64;
+constexpr int kDetailAvatarSize = 96;
 
 constexpr int PidRole = Qt::UserRole + 1;
 constexpr int NameRole = Qt::UserRole + 2;
@@ -135,6 +139,7 @@ constexpr int SubtitleRole = Qt::UserRole + 4;
 constexpr int StatusRole = Qt::UserRole + 5;
 constexpr int AvatarRole = Qt::UserRole + 6;
 constexpr int HeaderRole = Qt::UserRole + 7; // group headings in the friends list
+constexpr int TickRole = Qt::UserRole + 8;
 
 QLabel* Text(const QString& text, const char* role, QWidget* parent) {
     auto* label = new QLabel(text, parent);
@@ -254,6 +259,240 @@ protected:
     }
 };
 
+// The website's verified badge: a rosette with a tick, in the site's accent, gold (owner,
+// founder) or silver (admin). Drawn in a 20x20 box like the site's SVG.
+QColor TickColor(const QString& tick) {
+    if (tick == QLatin1String("gold")) {
+        return QColor(0xe8, 0xb4, 0x3a);
+    }
+    if (tick == QLatin1String("silver")) {
+        return QColor(0xa9, 0xb0, 0xbc);
+    }
+    return Theme::Color(Theme::Accent);
+}
+
+void PaintBadge(QPainter& painter, const QRectF& box, const QString& tick) {
+    if (tick.isEmpty()) {
+        return;
+    }
+    static const QPointF rosette[] = {
+        {10.0, 1.5},  {12.2, 3.1},  {14.9, 3.0},  {15.8, 5.6},  {18.0, 7.2},
+        {17.2, 9.8},  {18.0, 12.4}, {15.8, 14.0}, {14.9, 16.6}, {12.2, 16.5},
+        {10.0, 18.5}, {7.8, 16.9},  {5.1, 17.0},  {4.2, 14.4},  {2.0, 12.8},
+        {2.8, 10.2},  {2.0, 7.6},   {4.2, 6.0},   {5.1, 3.4},   {7.8, 3.5},
+    };
+    const qreal unit = box.width() / 20.0;
+    const auto at = [&box, unit](qreal x, qreal y) {
+        return box.topLeft() + QPointF(x * unit, y * unit);
+    };
+
+    QPolygonF shape;
+    for (const QPointF& point : rosette) {
+        shape << at(point.x(), point.y());
+    }
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(TickColor(tick));
+    painter.drawPolygon(shape);
+
+    const bool light = tick == QLatin1String("gold") || tick == QLatin1String("silver");
+    QPen pen(light ? Theme::Color(Theme::Paper) : QColor(Qt::white), 1.9 * unit);
+    pen.setCapStyle(Qt::RoundCap);
+    pen.setJoinStyle(Qt::RoundJoin);
+    painter.setPen(pen);
+    painter.setBrush(Qt::NoBrush);
+    QPolygonF mark;
+    mark << at(6.6, 10.2) << at(8.9, 12.5) << at(13.5, 7.6);
+    painter.drawPolyline(mark);
+    painter.restore();
+}
+
+QString TickLabel(const QString& tick) {
+    if (tick == QLatin1String("gold")) {
+        return OnlineAccountDialog::tr("Founder");
+    }
+    if (tick == QLatin1String("silver")) {
+        return OnlineAccountDialog::tr("Admin");
+    }
+    return OnlineAccountDialog::tr("Verified");
+}
+
+// A small label holding the badge, placed after a name. Hidden when there is no badge.
+QLabel* BadgeLabel(int size, QWidget* parent) {
+    auto* label = new QLabel(parent);
+    label->setFixedSize(size, size);
+    label->hide();
+    return label;
+}
+
+void SetBadge(QLabel* label, const std::string& tick_text) {
+    if (!label) {
+        return;
+    }
+    const QString tick = QString::fromStdString(tick_text);
+    label->setVisible(!tick.isEmpty());
+    if (tick.isEmpty()) {
+        return;
+    }
+    const qreal ratio = label->devicePixelRatioF();
+    const int size = label->width();
+    QPixmap pixmap(qRound(size * ratio), qRound(size * ratio));
+    pixmap.fill(Qt::transparent);
+    pixmap.setDevicePixelRatio(ratio);
+    QPainter painter(&pixmap);
+    PaintBadge(painter, QRectF(0, 0, size, size), tick);
+    painter.end();
+    label->setPixmap(pixmap);
+    label->setToolTip(TickLabel(tick));
+}
+
+// "name ✓" on one line: the name label, its badge, then nothing.
+QHBoxLayout* NameWithBadge(QLabel* name, QLabel* badge) {
+    auto* row = new QHBoxLayout;
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(6);
+    row->addWidget(name);
+    row->addWidget(badge, 0, Qt::AlignVCenter);
+    row->addStretch(1);
+    return row;
+}
+
+// Line icons for the rail, drawn like the website's (24-unit box, 1.7 stroke, round ends).
+enum class NavGlyph { Friends, Requests, AddFriend, Profile };
+
+QPixmap NavIconPixmap(NavGlyph glyph, const QColor& color, int size, qreal ratio) {
+    QPixmap pixmap(qRound(size * ratio), qRound(size * ratio));
+    pixmap.fill(Qt::transparent);
+    pixmap.setDevicePixelRatio(ratio);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.scale(size / 24.0, size / 24.0);
+    QPen pen(color, 1.7);
+    pen.setCapStyle(Qt::RoundCap);
+    pen.setJoinStyle(Qt::RoundJoin);
+    painter.setPen(pen);
+    painter.setBrush(Qt::NoBrush);
+
+    switch (glyph) {
+    case NavGlyph::Friends:
+        painter.drawEllipse(QPointF(9, 8), 3.4, 3.4);
+        painter.drawArc(QRectF(2.5, 13.5, 13, 11), 0, 180 * 16);
+        painter.drawEllipse(QPointF(16.5, 8.5), 2.6, 2.6);
+        painter.drawArc(QRectF(13.5, 14, 8.5, 9), 0, 110 * 16);
+        break;
+    case NavGlyph::Requests: {
+        painter.drawRoundedRect(QRectF(3.5, 5, 17, 14), 2.5, 2.5);
+        QPainterPath tray;
+        tray.moveTo(3.5, 13);
+        tray.lineTo(8, 13);
+        tray.lineTo(9.5, 15.5);
+        tray.lineTo(14.5, 15.5);
+        tray.lineTo(16, 13);
+        tray.lineTo(20.5, 13);
+        painter.drawPath(tray);
+        break;
+    }
+    case NavGlyph::AddFriend:
+        painter.drawEllipse(QPointF(10, 8), 3.4, 3.4);
+        painter.drawArc(QRectF(3.5, 13.5, 13, 11), 0, 180 * 16);
+        painter.drawLine(QPointF(19, 7), QPointF(19, 13));
+        painter.drawLine(QPointF(16, 10), QPointF(22, 10));
+        break;
+    case NavGlyph::Profile:
+        painter.drawEllipse(QPointF(12, 12), 9, 9);
+        painter.drawEllipse(QPointF(12, 10), 3, 3);
+        painter.drawArc(QRectF(6.8, 14.6, 10.4, 9), 35 * 16, 110 * 16);
+        break;
+    }
+    painter.end();
+    return pixmap;
+}
+
+QIcon NavIcon(NavGlyph glyph, qreal ratio) {
+    QIcon icon;
+    icon.addPixmap(NavIconPixmap(glyph, Theme::Color(Theme::Ink2), 18, ratio), QIcon::Normal,
+                   QIcon::Off);
+    icon.addPixmap(NavIconPixmap(glyph, Theme::Color(Theme::Ink), 18, ratio), QIcon::Normal,
+                   QIcon::On);
+    return icon;
+}
+
+// A round picture with a ring in the card's color, so it can sit over the profile cover.
+QPixmap Ringed(const QPixmap& avatar, int size, int ring, qreal ratio) {
+    const int outer = size + ring * 2;
+    QPixmap pixmap(qRound(outer * ratio), qRound(outer * ratio));
+    pixmap.fill(Qt::transparent);
+    pixmap.setDevicePixelRatio(ratio);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(Theme::Color(Theme::Surface));
+    painter.drawEllipse(QRectF(0, 0, outer, outer));
+    painter.drawPixmap(QRect(ring, ring, size, size), avatar);
+    painter.end();
+    return pixmap;
+}
+
+// The welcome page: the window's color with a soft violet light from the top, as on the
+// website's hero.
+class GlowPage : public QWidget {
+public:
+    using QWidget::QWidget;
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        const QPointF center(width() / 2.0, -height() * 0.1);
+        QRadialGradient glow(center, std::max(width(), height()) * 0.75);
+        QColor violet = Theme::Color(Theme::Accent);
+        violet.setAlphaF(0.22f);
+        glow.setColorAt(0.0, violet);
+        violet.setAlphaF(0.06f);
+        glow.setColorAt(0.5, violet);
+        violet.setAlphaF(0.0f);
+        glow.setColorAt(1.0, violet);
+        painter.fillRect(rect(), glow);
+    }
+};
+
+// The band across the top of the profile card: the site's violet fading into the card, with
+// rounded top corners to fit inside it.
+class ProfileCover : public QWidget {
+public:
+    using QWidget::QWidget;
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const qreal band = 84;
+        const qreal radius = 15;
+        QPainterPath path;
+        path.moveTo(0, band);
+        path.lineTo(0, radius);
+        path.quadTo(0, 0, radius, 0);
+        path.lineTo(width() - radius, 0);
+        path.quadTo(width(), 0, width(), radius);
+        path.lineTo(width(), band);
+        path.closeSubpath();
+        QLinearGradient fill(0, 0, width(), band);
+        fill.setColorAt(0.0, Theme::Color(Theme::Accent));
+        fill.setColorAt(0.55, QColor(0x4b, 0x2e, 0x9a));
+        fill.setColorAt(1.0, QColor(0x1e, 0x16, 0x36));
+        painter.fillPath(path, fill);
+
+        // A few faint rings, like light on the band.
+        painter.setClipPath(path);
+        painter.setPen(QPen(QColor(255, 255, 255, 18), 1.2));
+        painter.setBrush(Qt::NoBrush);
+        for (int i = 0; i < 4; ++i) {
+            const qreal r = 60 + i * 34;
+            painter.drawEllipse(QPointF(width() - 70, 10), r, r);
+        }
+    }
+};
+
 // One friend: round picture with a presence dot, name, and what they're doing. Group headings
 // ("ONLINE 2") are drawn as small muted labels.
 class FriendDelegate : public QStyledItemDelegate {
@@ -285,9 +524,18 @@ public:
 
         const QRect row = option.rect.adjusted(0, 1, 0, -1);
         const bool hovered = option.state.testFlag(QStyle::State_MouseOver);
-        if (hovered) {
-            painter->setPen(Qt::NoPen);
+        const bool selected = option.state.testFlag(QStyle::State_Selected);
+        if (selected) {
+            painter->setPen(QPen(Theme::Color(Theme::Line2), 1));
             painter->setBrush(Theme::Color(Theme::Raised));
+            painter->drawRoundedRect(QRectF(row).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(Theme::Color(Theme::Accent));
+            painter->drawRoundedRect(QRectF(row.left() + 1, row.top() + 16, 3, row.height() - 32),
+                                     1.5, 1.5);
+        } else if (hovered) {
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(Theme::Color(Theme::Hover));
             painter->drawRoundedRect(row, 12, 12);
         }
 
@@ -320,12 +568,19 @@ public:
         const int total = name_metrics.height() + 2 + sub_metrics.height();
         const int top = row.center().y() - total / 2 + 1;
 
+        const QString tick = index.data(TickRole).toString();
+        const int badge_room = tick.isEmpty() ? 0 : 22;
+        const QString name = name_metrics.elidedText(index.data(NameRole).toString(),
+                                                     Qt::ElideRight, text_width - badge_room);
         painter->setFont(name_font);
         painter->setPen(Theme::Color(Theme::Ink));
         painter->drawText(QRect(text_left, top, text_width, name_metrics.height()),
-                          Qt::AlignLeft | Qt::AlignVCenter,
-                          name_metrics.elidedText(index.data(NameRole).toString(), Qt::ElideRight,
-                                                  text_width));
+                          Qt::AlignLeft | Qt::AlignVCenter, name);
+        if (!tick.isEmpty()) {
+            const qreal x = text_left + name_metrics.horizontalAdvance(name) + 5;
+            const qreal y = top + (name_metrics.height() - 15) / 2.0;
+            PaintBadge(*painter, QRectF(x, y, 15, 15), tick);
+        }
 
         const int status = index.data(StatusRole).toInt();
         painter->setFont(sub_font);
@@ -398,8 +653,8 @@ OnlineAccountDialog::OnlineAccountDialog(OnlineController* controller_,
     setWindowIcon(QIcon(QStringLiteral(":/icons/default/256x256/eden.png")));
     setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
     setAttribute(Qt::WA_StyledBackground);
-    resize(940, 640);
-    setMinimumSize(780, 560);
+    resize(1060, 680);
+    setMinimumSize(900, 580);
 
     ApplyStyle();
 
@@ -477,6 +732,9 @@ void OnlineAccountDialog::ShowPage(int page) {
     }
     nav->button(page)->setChecked(true);
     pages->setCurrentIndex(page);
+    if (auto* scroll = qobject_cast<QScrollArea*>(pages->widget(page))) {
+        scroll->verticalScrollBar()->setValue(0);
+    }
     if (page == kProfilePage) {
         LoadProfileFields();
     }
@@ -501,7 +759,8 @@ void OnlineAccountDialog::ApplyStyle() {
     setPalette(colors);
 
     QString sheet = QStringLiteral(R"(
-        #OnlineWindow, #OnlinePage, #OnlineScrollBody { background: $paper$; }
+        #OnlineWindow { background: $paper$; }
+        #OnlinePage, #OnlinePage QWidget { background: transparent; }
         #OnlineWindow QLabel { color: $ink$; background: transparent; border: none; }
         #OnlineWindow QLabel[role="muted"] { color: $ink2$; }
         #OnlineWindow QLabel[role="faint"] { color: $ink3$; font-size: 13px; }
@@ -517,8 +776,8 @@ void OnlineAccountDialog::ApplyStyle() {
         }
         #OnlineWindow QLabel[role="error"] { color: $dangerink$; font-size: 13px; }
 
-        #OnlineRail { background: $paper$; border-right: 1px solid $line$; }
-        #OnlineWordmark { font-size: 17px; font-weight: 600; }
+        #OnlineWindow #OnlineRail { background: $paper$; border-right: 1px solid $line$; }
+        #OnlineWindow #OnlineWordmark { font-size: 17px; font-weight: 600; }
 
         #OnlineWindow QPushButton#OnlineNavButton {
             text-align: left; padding: 0 14px; min-height: 40px; border: none;
@@ -526,10 +785,12 @@ void OnlineAccountDialog::ApplyStyle() {
             font-weight: 500;
         }
         #OnlineWindow QPushButton#OnlineNavButton:hover { background: $hover$; color: $ink$; }
+        #OnlineWindow #OnlineListCard { background: $surface$; border: 1px solid $line$; border-radius: 16px; }
+        #OnlineWindow #OnlineDetail { background: $surface$; border: 1px solid $line$; border-radius: 16px; }
         #OnlineWindow QPushButton#OnlineNavButton:checked {
             background: $raised$; color: $ink$; font-weight: 600;
         }
-        #OnlineBadge {
+        #OnlineWindow #OnlineBadge {
             background: $accent$; color: #ffffff; border-radius: 9px; padding: 0 6px;
             min-height: 18px; max-height: 18px; font-size: 11px; font-weight: 700;
         }
@@ -570,7 +831,7 @@ void OnlineAccountDialog::ApplyStyle() {
         #OnlineWindow QPushButton[kind="line"]:focus, #OnlineWindow QPushButton[kind="ghost"]:focus,
         #OnlineWindow QPushButton[kind="danger"]:focus { border: 1px solid $accent$; }
 
-        #OnlineSegment {
+        #OnlineWindow #OnlineSegment {
             background: $surface$; border: 1px solid $line$; border-radius: 21px;
         }
         #OnlineWindow QPushButton[kind="segment"] {
@@ -591,22 +852,22 @@ void OnlineAccountDialog::ApplyStyle() {
             border-color: $accent$;
         }
 
-        #OnlineCard { background: $surface$; border: 1px solid $line$; border-radius: 16px; }
-        #OnlineRow { background: $surface$; border: 1px solid $line$; border-radius: 14px; }
-        #OnlineDivider { background: $line$; border: none; }
-        #OnlineEmpty {
+        #OnlineWindow #OnlineCard { background: $surface$; border: 1px solid $line$; border-radius: 16px; }
+        #OnlineWindow #OnlineRow { background: $surface$; border: 1px solid $line$; border-radius: 14px; }
+        #OnlineWindow #OnlineDivider { background: $line$; border: none; }
+        #OnlineWindow #OnlineEmpty {
             color: $ink2$; border: 1px dashed $line2$; border-radius: 16px; padding: 28px;
         }
-        #OnlineBanner {
+        #OnlineWindow #OnlineBanner {
             background: $raised$; border: 1px solid $line2$; border-radius: 12px;
             padding: 10px 14px; color: $ink$;
         }
-        #OnlineBanner[error="true"] {
+        #OnlineWindow #OnlineBanner[error="true"] {
             background: $dangertint$; border-color: $dangerline$; color: $dangerink$;
         }
 
-        #OnlineList { background: transparent; border: none; outline: none; }
-        #OnlineScroll { background: transparent; border: none; }
+        #OnlineWindow #OnlineList { background: transparent; border: none; outline: none; }
+        #OnlineWindow #OnlineScroll { background: transparent; border: none; }
         #OnlineWindow QScrollBar:vertical {
             background: transparent; width: 10px; margin: 4px 2px;
         }
@@ -652,7 +913,7 @@ void OnlineAccountDialog::ApplyStyle() {
 // Welcome (signed out)
 
 QWidget* OnlineAccountDialog::BuildWelcome() {
-    auto* page = new QWidget;
+    auto* page = new GlowPage;
     page->setObjectName(QStringLiteral("OnlinePage"));
     page->setAttribute(Qt::WA_StyledBackground);
 
@@ -777,9 +1038,13 @@ QWidget* OnlineAccountDialog::BuildRail() {
     auto* links = new QVBoxLayout;
     links->setSpacing(2);
     const QString labels[] = {tr("Friends"), tr("Requests"), tr("Add a friend"), tr("Profile")};
+    const NavGlyph glyphs[] = {NavGlyph::Friends, NavGlyph::Requests, NavGlyph::AddFriend,
+                               NavGlyph::Profile};
     for (int i = 0; i < 4; ++i) {
-        auto* link = new QPushButton(labels[i], rail);
+        auto* link = new QPushButton(QStringLiteral(" ") + labels[i], rail);
         link->setObjectName(QStringLiteral("OnlineNavButton"));
+        link->setIcon(NavIcon(glyphs[i], devicePixelRatioF()));
+        link->setIconSize(QSize(18, 18));
         link->setCheckable(true);
         link->setCursor(Qt::PointingHandCursor);
         link->setAutoDefault(false);
@@ -810,16 +1075,17 @@ QWidget* OnlineAccountDialog::BuildRail() {
     me_avatar->setFixedSize(kRailAvatarSize, kRailAvatarSize);
     me_name = Text(QString{}, "strong", me);
     me_name->setWordWrap(false);
+    me_badge = BadgeLabel(14, me);
     me_status = Text(QString{}, "faint", me);
     me_status->setWordWrap(false);
     me_status->setTextFormat(Qt::RichText);
     for (QWidget* child : {static_cast<QWidget*>(me_avatar), static_cast<QWidget*>(me_name),
-                           static_cast<QWidget*>(me_status)}) {
+                           static_cast<QWidget*>(me_badge), static_cast<QWidget*>(me_status)}) {
         child->setAttribute(Qt::WA_TransparentForMouseEvents);
     }
     auto* me_text = new QVBoxLayout;
     me_text->setSpacing(1);
-    me_text->addWidget(me_name);
+    me_text->addLayout(NameWithBadge(me_name, me_badge));
     me_text->addWidget(me_status);
     auto* me_layout = new QHBoxLayout(me);
     me_layout->setContentsMargins(10, 9, 10, 9);
@@ -914,16 +1180,21 @@ QWidget* OnlineAccountDialog::BuildFriendsPage() {
     friends_list->setFrameShape(QFrame::NoFrame);
     friends_list->setItemDelegate(new FriendDelegate(friends_list));
     friends_list->setMouseTracking(true);
-    friends_list->setSelectionMode(QAbstractItemView::NoSelection);
+    friends_list->setSelectionMode(QAbstractItemView::SingleSelection);
     friends_list->setFocusPolicy(Qt::NoFocus);
     friends_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     friends_list->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(friends_list, &QListWidget::customContextMenuRequested, this,
             &OnlineAccountDialog::ShowFriendMenu);
     connect(friends_list, &QListWidget::itemClicked, this, [this](QListWidgetItem* item) {
+        if (item->data(HeaderRole).toBool()) {
+            return;
+        }
+        selected_friend = item->data(PidRole).toULongLong();
+        ShowFriendDetail();
         // The dots on the right of a hovered row open its menu.
         const QPoint pos = friends_list->viewport()->mapFromGlobal(QCursor::pos());
-        if (!item->data(HeaderRole).toBool() && pos.x() > friends_list->viewport()->width() - 48) {
+        if (pos.x() > friends_list->viewport()->width() - 48) {
             ShowFriendMenu(pos);
         }
     });
@@ -946,15 +1217,181 @@ QWidget* OnlineAccountDialog::BuildFriendsPage() {
     empty_layout->addStretch(1);
     friend_results->addWidget(empty_page);
 
+    // The list sits in a card; the friend picked in it shows on the right.
+    auto* list_card = Card(page, "OnlineListCard");
+    auto* list_layout = new QVBoxLayout(list_card);
+    list_layout->setContentsMargins(8, 6, 8, 8);
+    list_layout->addWidget(friend_results);
+
+    auto* columns = new QHBoxLayout;
+    columns->setSpacing(14);
+    columns->addWidget(list_card, 1);
+    columns->addWidget(BuildFriendDetail(page));
+
     auto* layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     layout->addWidget(header);
     layout->addSpacing(22);
     layout->addLayout(toolbar);
-    layout->addSpacing(10);
-    layout->addWidget(friend_results, 1);
+    layout->addSpacing(14);
+    layout->addLayout(columns, 1);
     return page;
+}
+
+QWidget* OnlineAccountDialog::BuildFriendDetail(QWidget* parent) {
+    friend_detail = Card(parent, "OnlineDetail");
+    friend_detail->setFixedWidth(272);
+
+    detail_stack = new QStackedWidget(friend_detail);
+
+    // Nothing picked yet.
+    auto* none = new QWidget(detail_stack);
+    auto* none_text = Text(tr("Pick a friend to see what they're up to."), "faint", none);
+    none_text->setAlignment(Qt::AlignCenter);
+    auto* none_layout = new QVBoxLayout(none);
+    none_layout->setContentsMargins(20, 20, 20, 20);
+    none_layout->addStretch(1);
+    none_layout->addWidget(none_text);
+    none_layout->addStretch(1);
+
+    auto* card = new QWidget(detail_stack);
+    detail_avatar = new QLabel(card);
+    detail_avatar->setFixedSize(kDetailAvatarSize, kDetailAvatarSize);
+    detail_name = Text(QString{}, "name", card);
+    detail_name->setWordWrap(false);
+    detail_badge = BadgeLabel(18, card);
+    detail_code = Text(QString{}, "faint", card);
+    detail_code->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    detail_code->setAlignment(Qt::AlignCenter);
+    detail_status = Text(QString{}, "muted", card);
+    detail_status->setTextFormat(Qt::RichText);
+    detail_status->setAlignment(Qt::AlignCenter);
+    detail_about = Text(tr("ABOUT"), "eyebrow", card);
+    detail_bio = Text(QString{}, "muted", card);
+
+    auto* name_row = new QHBoxLayout;
+    name_row->setSpacing(6);
+    name_row->addStretch(1);
+    name_row->addWidget(detail_name);
+    name_row->addWidget(detail_badge, 0, Qt::AlignVCenter);
+    name_row->addStretch(1);
+
+    auto* view = Button(tr("View profile"), "primary", card);
+    auto* copy = Button(tr("Copy friend code"), "line", card);
+    detail_remove = Button(tr("Remove friend"), "ghost", card);
+    connect(view, &QPushButton::clicked, this, [this] {
+        if (const auto* person = SelectedFriend()) {
+            OpenProfileOnWebsite(QString::fromStdString(person->name));
+        }
+    });
+    connect(copy, &QPushButton::clicked, this, [this] {
+        if (const auto* person = SelectedFriend()) {
+            QGuiApplication::clipboard()->setText(QString::fromStdString(person->friend_code));
+            ShowMessage(tr("Friend code copied."));
+        }
+    });
+    connect(detail_remove, &QPushButton::clicked, this, [this] {
+        if (const auto* person = SelectedFriend()) {
+            RemoveFriend(person->pid, QString::fromStdString(person->name));
+        }
+    });
+
+    auto* layout = new QVBoxLayout(card);
+    layout->setContentsMargins(20, 24, 20, 18);
+    layout->setSpacing(0);
+    layout->addWidget(detail_avatar, 0, Qt::AlignHCenter);
+    layout->addSpacing(14);
+    layout->addLayout(name_row);
+    layout->addSpacing(2);
+    layout->addWidget(detail_code);
+    layout->addSpacing(10);
+    layout->addWidget(detail_status);
+    layout->addSpacing(18);
+    layout->addWidget(Divider(card));
+    layout->addSpacing(14);
+    layout->addWidget(detail_about);
+    layout->addSpacing(6);
+    layout->addWidget(detail_bio);
+    layout->addStretch(1);
+    layout->addWidget(view);
+    layout->addSpacing(8);
+    layout->addWidget(copy);
+    layout->addSpacing(4);
+    layout->addWidget(detail_remove);
+
+    detail_stack->addWidget(none);
+    detail_stack->addWidget(card);
+
+    auto* outer = new QVBoxLayout(friend_detail);
+    outer->setContentsMargins(0, 0, 0, 0);
+    outer->addWidget(detail_stack);
+    return friend_detail;
+}
+
+const Api::Friend* OnlineAccountDialog::SelectedFriend() const {
+    if (selected_friend == 0) {
+        return nullptr;
+    }
+    for (const auto& person : controller->Friends().friends) {
+        if (person.pid == selected_friend) {
+            return &person;
+        }
+    }
+    return nullptr;
+}
+
+void OnlineAccountDialog::ShowFriendDetail() {
+    if (!detail_stack) {
+        return;
+    }
+    const Api::Friend* person = SelectedFriend();
+    if (!person) {
+        detail_stack->setCurrentIndex(0);
+        return;
+    }
+    QPixmap avatar = AvatarFor(*person, kDetailAvatarSize);
+    OnlineUi::AddStatusDot(avatar, person->presence_status, palette());
+    detail_avatar->setPixmap(avatar);
+
+    const QString name = QString::fromStdString(person->name);
+    detail_name->setText(QFontMetrics(detail_name->font()).elidedText(name, Qt::ElideRight, 190));
+    detail_name->setToolTip(name);
+    SetBadge(detail_badge, person->tick);
+    detail_code->setText(QString::fromStdString(person->friend_code));
+
+    const QString game = controller->ResolveGameName(person->app_id, person->app_name);
+    detail_status->setText(
+        QStringLiteral("<span style='color:%1'>&#9679;</span>&nbsp;%2")
+            .arg(OnlineUi::StatusColor(person->presence_status, palette()).name(),
+                 PresenceLine(*person, game).toHtmlEscaped()));
+
+    const bool has_bio = !person->bio.empty();
+    detail_about->setVisible(has_bio);
+    detail_bio->setVisible(has_bio);
+    detail_bio->setText(QString::fromStdString(person->bio));
+    detail_stack->setCurrentIndex(1);
+}
+
+void OnlineAccountDialog::RemoveFriend(u64 pid, const QString& name) {
+    if (QMessageBox::question(this, tr("Remove friend"),
+                              tr("Remove %1 from your friends?").arg(name),
+                              QMessageBox::Yes | QMessageBox::No,
+                              QMessageBox::No) != QMessageBox::Yes) {
+        return;
+    }
+    if (detail_remove) {
+        detail_remove->setEnabled(false);
+    }
+    RunAsync([pid] { return Api::RemoveFriend(pid); },
+             [this, name](const QString& error) {
+                 ShowMessage(error.isEmpty() ? tr("%1 was removed from your friends.").arg(name)
+                                             : error,
+                             !error.isEmpty());
+                 if (detail_remove) {
+                     detail_remove->setEnabled(true);
+                 }
+             });
 }
 
 QWidget* OnlineAccountDialog::BuildRequestsPage() {
@@ -1024,6 +1461,7 @@ QWidget* OnlineAccountDialog::BuildAddFriendPage() {
     preview_avatar->setFixedSize(kPreviewAvatarSize, kPreviewAvatarSize);
     preview_name = Text(QString{}, "name", preview_card);
     preview_name->setWordWrap(false);
+    preview_badge = BadgeLabel(18, preview_card);
     preview_code = Text(QString{}, "faint", preview_card);
     preview_bio = Text(QString{}, "muted", preview_card);
     preview_action = Button(QString{}, "primary", preview_card);
@@ -1031,7 +1469,7 @@ QWidget* OnlineAccountDialog::BuildAddFriendPage() {
             &OnlineAccountDialog::SendRequestToPreview);
     auto* preview_text = new QVBoxLayout;
     preview_text->setSpacing(3);
-    preview_text->addWidget(preview_name);
+    preview_text->addLayout(NameWithBadge(preview_name, preview_badge));
     preview_text->addWidget(preview_code);
     preview_text->addSpacing(4);
     preview_text->addWidget(preview_bio);
@@ -1085,36 +1523,44 @@ QWidget* OnlineAccountDialog::BuildProfilePage() {
                    tr("This is how other players see you, in Eden and on the website."), nullptr,
                    body);
 
-    // Picture, name and code.
+    // Picture over a violet cover, then name, code and the picture buttons.
     auto* identity = Card(body);
-    profile_avatar = new QLabel(identity);
-    profile_avatar->setFixedSize(kProfileAvatarSize, kProfileAvatarSize);
-    profile_name = Text(QString{}, "name", identity);
+    auto* cover = new ProfileCover(identity);
+    cover->setFixedHeight(146);
+    profile_avatar = new QLabel(cover);
+    profile_avatar->setFixedSize(kProfileAvatarSize + 10, kProfileAvatarSize + 10);
+    profile_name = Text(QString{}, "name", cover);
     profile_name->setWordWrap(false);
-    profile_code = Text(QString{}, "faint", identity);
-    auto* change_picture = Button(tr("Change picture"), "line", identity);
+    profile_badge = BadgeLabel(18, cover);
+    profile_code = Text(QString{}, "faint", cover);
+    auto* change_picture = Button(tr("Change picture"), "line", cover);
     connect(change_picture, &QPushButton::clicked, this, &OnlineAccountDialog::ChoosePicture);
-    remove_picture_button = Button(tr("Remove"), "ghost", identity);
+    remove_picture_button = Button(tr("Remove"), "ghost", cover);
     connect(remove_picture_button, &QPushButton::clicked, this,
             &OnlineAccountDialog::RemovePicture);
     auto* picture_actions = new QHBoxLayout;
     picture_actions->setSpacing(6);
     picture_actions->addWidget(change_picture);
     picture_actions->addWidget(remove_picture_button);
-    picture_actions->addStretch(1);
+    auto* picture_column = new QVBoxLayout;
+    picture_column->addStretch(1);
+    picture_column->addLayout(picture_actions);
     auto* identity_text = new QVBoxLayout;
-    identity_text->setSpacing(3);
-    identity_text->addStretch(1);
-    identity_text->addWidget(profile_name);
+    identity_text->setSpacing(2);
+    identity_text->addSpacing(58);
+    identity_text->addLayout(NameWithBadge(profile_name, profile_badge));
     identity_text->addWidget(profile_code);
-    identity_text->addSpacing(10);
-    identity_text->addLayout(picture_actions);
     identity_text->addStretch(1);
-    auto* identity_layout = new QHBoxLayout(identity);
-    identity_layout->setContentsMargins(22, 20, 22, 20);
-    identity_layout->setSpacing(22);
-    identity_layout->addWidget(profile_avatar);
-    identity_layout->addLayout(identity_text, 1);
+    auto* cover_layout = new QHBoxLayout(cover);
+    cover_layout->setContentsMargins(22, 34, 22, 0);
+    cover_layout->setSpacing(18);
+    cover_layout->addWidget(profile_avatar, 0, Qt::AlignTop);
+    cover_layout->addLayout(identity_text, 1);
+    cover_layout->addLayout(picture_column);
+    auto* identity_layout = new QVBoxLayout(identity);
+    identity_layout->setContentsMargins(1, 1, 1, 18);
+    identity_layout->setSpacing(0);
+    identity_layout->addWidget(cover);
 
     // Username and bio.
     auto* details = Card(body);
@@ -1289,7 +1735,9 @@ void OnlineAccountDialog::UpdateAccount() {
                                       devicePixelRatioF());
     OnlineUi::AddStatusDot(avatar, status, palette());
     me_avatar->setPixmap(avatar);
-    me_name->setText(name);
+    me_name->setText(QFontMetrics(me_name->font()).elidedText(name, Qt::ElideRight, 120));
+    SetBadge(me_badge, account.tick);
+    SetBadge(profile_badge, account.tick);
 
     const QString text =
         playing ? tr("Playing %1").arg(controller->ResolveGameName(controller->GetLocalAppId()))
@@ -1386,12 +1834,38 @@ void OnlineAccountDialog::UpdateFriends() {
         item->setData(SubtitleRole, PresenceLine(*person, game));
         item->setData(StatusRole, person->presence_status);
         item->setData(AvatarRole, avatar);
+        item->setData(TickRole, QString::fromStdString(person->tick));
         item->setData(Qt::AccessibleTextRole, QString::fromStdString(person->name));
         item->setData(Qt::AccessibleDescriptionRole, item->data(SubtitleRole));
         item->setToolTip(person->bio.empty() ? QString::fromStdString(person->friend_code)
                                              : QString::fromStdString(person->bio));
     }
     ApplyFriendFilter();
+
+    // Keep the friend that was picked; otherwise pick the first one shown.
+    QListWidgetItem* keep = nullptr;
+    QListWidgetItem* first = nullptr;
+    for (int i = 0; i < friends_list->count(); ++i) {
+        auto* item = friends_list->item(i);
+        if (item->data(HeaderRole).toBool() || item->isHidden()) {
+            continue;
+        }
+        if (!first) {
+            first = item;
+        }
+        if (item->data(PidRole).toULongLong() == selected_friend) {
+            keep = item;
+        }
+    }
+    if (!keep) {
+        keep = first;
+    }
+    selected_friend = keep ? keep->data(PidRole).toULongLong() : 0;
+    if (keep) {
+        const QSignalBlocker blocker(friends_list);
+        friends_list->setCurrentItem(keep);
+    }
+    ShowFriendDetail();
     friends_list->verticalScrollBar()->setValue(scroll);
 }
 
@@ -1456,10 +1930,12 @@ QWidget* OnlineAccountDialog::MakeRequestRow(const Api::Friend& person, bool inc
     avatar->setPixmap(AvatarFor(person, kRowAvatarSize));
     auto* name = Text(QString::fromStdString(person.name), "strong", row);
     name->setWordWrap(false);
+    auto* badge = BadgeLabel(14, row);
+    SetBadge(badge, person.tick);
     auto* code = Text(QString::fromStdString(person.friend_code), "faint", row);
     auto* text = new QVBoxLayout;
     text->setSpacing(1);
-    text->addWidget(name);
+    text->addLayout(NameWithBadge(name, badge));
     text->addWidget(code);
 
     auto* layout = new QHBoxLayout(row);
@@ -1536,20 +2012,7 @@ void OnlineAccountDialog::ShowFriendMenu(const QPoint& pos) {
         ShowMessage(tr("Friend code copied."));
     });
     menu.addSeparator();
-    menu.addAction(tr("Remove friend…"), this, [this, pid, name] {
-        if (QMessageBox::question(this, tr("Remove friend"),
-                                  tr("Remove %1 from your friends?").arg(name),
-                                  QMessageBox::Yes | QMessageBox::No,
-                                  QMessageBox::No) != QMessageBox::Yes) {
-            return;
-        }
-        RunAsync([pid] { return Api::RemoveFriend(pid); },
-                 [this, name](const QString& error) {
-                     ShowMessage(error.isEmpty() ? tr("%1 was removed from your friends.").arg(name)
-                                                 : error,
-                                 !error.isEmpty());
-                 });
-    });
+    menu.addAction(tr("Remove friend…"), this, [this, pid, name] { RemoveFriend(pid, name); });
     menu.exec(friends_list->viewport()->mapToGlobal(pos));
 }
 
@@ -1600,8 +2063,8 @@ void OnlineAccountDialog::LookupPlayer() {
 
 void OnlineAccountDialog::ShowPreview(const Api::PlayerCard& card) {
     preview = card;
-    preview_name->setText(QString::fromStdString(card.username) +
-                          (card.verified ? QStringLiteral("  ✓") : QString{}));
+    preview_name->setText(QString::fromStdString(card.username));
+    SetBadge(preview_badge, card.tick);
     preview_code->setText(QString::fromStdString(card.friend_code));
     preview_bio->setText(QString::fromStdString(card.bio));
     preview_bio->setVisible(!card.bio.empty());
@@ -1669,8 +2132,10 @@ void OnlineAccountDialog::LoadProfileFields() {
     }
     const auto& account = controller->Account();
     const QString name = QString::fromStdString(Common::OnlineAccount::GetUsername());
-    profile_avatar->setPixmap(OnlineUi::Avatar(controller->OwnAvatar(), name, kProfileAvatarSize,
-                                               palette(), devicePixelRatioF()));
+    profile_avatar->setPixmap(Ringed(OnlineUi::Avatar(controller->OwnAvatar(), name,
+                                                      kProfileAvatarSize, palette(),
+                                                      devicePixelRatioF()),
+                                     kProfileAvatarSize, 5, devicePixelRatioF()));
     remove_picture_button->setEnabled(account.avatar_version != 0);
 
     // Never overwrite what the user is typing.

@@ -28,6 +28,8 @@
 #include <openssl/sha.h>
 #include <openssl/x509_vfy.h>
 
+#include "common/fs/file.h"
+#include "common/fs/path_util.h"
 #include "common/hex_util.h"
 #include "common/logging.h"
 #include "common/online_account.h"
@@ -172,6 +174,44 @@ std::string RandomUrlSafe(std::size_t bytes) {
         return {};
     }
     return Base64Url(buffer);
+}
+
+// A random id for this installation, kept in the config folder. Signing in again from the
+// same installation replaces its old session on the server instead of adding another.
+std::string InstallId() {
+    namespace FS = Common::FS;
+    static std::mutex mutex;
+    std::lock_guard lock{mutex};
+
+    const auto path = FS::GetEdenPath(FS::EdenPath::ConfigDir) / "online_install_id.txt";
+    std::string id = FS::ReadStringFromFile(path, FS::FileType::TextFile);
+    id.erase(std::remove_if(id.begin(), id.end(),
+                            [](unsigned char c) { return std::isspace(c) != 0; }),
+             id.end());
+    const bool valid = id.size() == 32 && std::all_of(id.begin(), id.end(), [](unsigned char c) {
+                           return std::isdigit(c) || (c >= 'a' && c <= 'f');
+                       });
+    if (valid) {
+        return id;
+    }
+
+    std::array<u8, 16> bytes{};
+    if (RAND_bytes(bytes.data(), static_cast<int>(bytes.size())) != 1) {
+        return {};
+    }
+    id = Common::HexToString(bytes, false);
+    void(FS::WriteStringToFile(path, FS::FileType::TextFile, id));
+    return id;
+}
+
+// The computer's name, shown next to the app in the website's device list.
+std::string DeviceName() {
+#ifdef _WIN32
+    const char* name = std::getenv("COMPUTERNAME");
+#else
+    const char* name = std::getenv("HOSTNAME");
+#endif
+    return name ? std::string{name} : std::string{};
 }
 
 std::string PercentEncode(std::string_view text) {
@@ -385,6 +425,32 @@ T JsonValue(const nlohmann::json& json, const char* key, T fallback) {
     }
 }
 
+// The badge next to a name, as on the website: gold for the owner and founders, silver for
+// admins, the accent color for staff and verified players.
+std::string TickFrom(const nlohmann::json& user) {
+    std::vector<std::string> tags;
+    if (const auto it = user.find("tags"); it != user.end() && it->is_array()) {
+        for (const auto& tag : *it) {
+            if (tag.is_string()) {
+                tags.push_back(tag.get<std::string>());
+            }
+        }
+    }
+    const auto has = [&tags](const char* tag) {
+        return std::find(tags.begin(), tags.end(), tag) != tags.end();
+    };
+    if (has("owner") || has("founder")) {
+        return "gold";
+    }
+    if (has("admin")) {
+        return "silver";
+    }
+    if (has("staff") || JsonValue<bool>(user, "verified", false)) {
+        return "accent";
+    }
+    return {};
+}
+
 // ---- Avatar cache --------------------------------------------------------------------------
 
 struct AvatarEntry {
@@ -546,6 +612,7 @@ LoginResult SignInWithBrowser(const std::function<void(const std::string&)>& ope
         {"grant_type", "authorization_code"}, {"code", callback.code},
         {"client_id", ClientId},              {"redirect_uri", redirect_uri},
         {"code_verifier", verifier},
+        {"device_id", InstallId()},           {"device_name", DeviceName()},
     };
 
     httplib::Client client{BaseUrl()};
@@ -682,6 +749,7 @@ Me GetMe() {
         out.bio = JsonValue<std::string>(account, "bio", {});
         out.email_verified = JsonValue<bool>(account, "email_verified", false);
         out.verified = JsonValue<bool>(account, "verified", false);
+        out.tick = TickFrom(account);
         out.avatar_version = JsonValue<s64>(account, "avatar_version", 0);
         out.created_at = JsonValue<std::string>(account, "created_at", {});
         if (const auto presence = json.find("presence");
@@ -834,6 +902,7 @@ Friend ParseFriend(const nlohmann::json& json) {
     out.country = JsonValue<std::string>(json, "country", {});
     out.bio = JsonValue<std::string>(json, "bio", {});
     out.verified = JsonValue<bool>(json, "verified", false);
+    out.tick = TickFrom(json);
     out.favorite = JsonValue<bool>(json, "favorite", false);
     out.avatar_version = JsonValue<s64>(json, "avatar_version", 0);
     out.last_seen = JsonValue<std::string>(json, "last_seen", {});
@@ -989,10 +1058,12 @@ PlayerCard LookupPlayer(const std::string& query) {
         out.country = JsonValue<std::string>(user, "country", {});
         out.bio = JsonValue<std::string>(user, "bio", {});
         out.verified = JsonValue<bool>(user, "verified", false);
+        out.tick = TickFrom(user);
         out.avatar_version = JsonValue<s64>(user, "avatar_version", 0);
         out.created_at = JsonValue<std::string>(user, "created_at", {});
         out.relation = JsonValue<std::string>(user, "relation", "none");
-        out.accepts = JsonValue<bool>(user, "accepts", true);
+        // "everyone", "friends_of_friends" or "nobody"; the server makes the final call.
+        out.accepts = JsonValue<std::string>(user, "accepts", "everyone") != "nobody";
         out.friends_count = JsonValue<int>(user, "friends_count", 0);
         out.ok = out.pid != 0;
         if (!out.ok) {
