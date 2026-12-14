@@ -96,7 +96,9 @@ private:
     // Welcome (signed out)
     QPushButton* sign_in_button = nullptr;
     QLabel* welcome_hint = nullptr;
-    QLineEdit* welcome_link = nullptr;
+    QLabel* welcome_notice = nullptr;
+    QWidget* welcome_browser_options = nullptr;
+    QString sign_in_url;
 
     // Header
     QLabel* header_avatar = nullptr;
@@ -113,6 +115,7 @@ private:
     // Friends
     QLineEdit* friend_search = nullptr;
     QToolButton* online_only = nullptr;
+    QStackedWidget* friend_results = nullptr;
     QListWidget* friends_list = nullptr;
     QLabel* friends_empty = nullptr;
 

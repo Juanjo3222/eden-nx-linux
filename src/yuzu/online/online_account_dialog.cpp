@@ -11,13 +11,13 @@
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QEvent>
-#include <QFile>
 #include <QFileDialog>
 #include <QFontMetrics>
 #include <QFrame>
 #include <QFutureWatcher>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QImage>
 #include <QImageReader>
 #include <QLabel>
@@ -31,9 +31,11 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
+#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QStyle>
+#include <QStyleHints>
 #include <QStyleOptionViewItem>
 #include <QStyledItemDelegate>
 #include <QToolButton>
@@ -57,6 +59,7 @@ constexpr int kBioMaxChars = 160;
 constexpr int kBioMaxLines = 3;
 constexpr int kFriendAvatarSize = 40;
 constexpr int kRowAvatarSize = 36;
+constexpr int kAccountAvatarSize = 56;
 
 constexpr int PidRole = Qt::UserRole + 1;
 constexpr int NameRole = Qt::UserRole + 2;
@@ -65,13 +68,32 @@ constexpr int SubtitleRole = Qt::UserRole + 4;
 constexpr int StatusRole = Qt::UserRole + 5;
 constexpr int AvatarRole = Qt::UserRole + 6;
 
+bool UseDarkAppearance() {
+    return UISettings::IsDarkTheme() || qApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark;
+}
+
+void SetHeading(QWidget* widget, qreal points) {
+    QFont font = widget->font();
+    font.setPointSizeF(std::max<qreal>(font.pointSizeF(), 10) + points);
+    font.setWeight(QFont::DemiBold);
+    widget->setFont(font);
+}
+
+QLabel* EdenMark(int size, QWidget* parent) {
+    auto* mark = new QLabel(parent);
+    mark->setPixmap(QIcon(QStringLiteral(":/icons/default/256x256/eden.png")).pixmap(
+        QSize(size, size), parent->devicePixelRatioF()));
+    mark->setFixedSize(size, size);
+    return mark;
+}
+
 // Draws one friend: round picture with a presence dot, name, and a muted status line.
 class FriendDelegate : public QStyledItemDelegate {
 public:
     using QStyledItemDelegate::QStyledItemDelegate;
 
     QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex&) const override {
-        return QSize(option.rect.width(), 56);
+        return QSize(option.rect.width(), std::max(64, option.fontMetrics.height() * 2 + 20));
     }
 
     void paint(QPainter* painter, const QStyleOptionViewItem& option,
@@ -117,12 +139,17 @@ public:
         const int status = index.data(StatusRole).toInt();
         painter->setFont(option.font);
         painter->setPen(status == 2 ? palette.color(QPalette::Highlight)
-                                    : OnlineUi::MutedText(palette));
+                                    : palette.color(QPalette::PlaceholderText));
         painter->drawText(QRect(text_rect.left(), top + name_metrics.height() + 2,
                                 text_rect.width(), sub_metrics.height()),
                           Qt::AlignLeft | Qt::AlignVCenter,
                           sub_metrics.elidedText(index.data(SubtitleRole).toString(),
                                                  Qt::ElideRight, text_rect.width()));
+        if (option.state.testFlag(QStyle::State_HasFocus)) {
+            painter->setPen(QPen(palette.color(QPalette::Highlight)));
+            painter->setBrush(Qt::NoBrush);
+            painter->drawRoundedRect(row.adjusted(0, 0, -1, -1), 8, 8);
+        }
         painter->restore();
     }
 };
@@ -131,26 +158,31 @@ QLabel* MakeMuted(const QString& text, QWidget* parent) {
     auto* label = new QLabel(text, parent);
     label->setTextFormat(Qt::PlainText);
     label->setWordWrap(true);
-    QPalette palette = label->palette();
-    palette.setColor(QPalette::WindowText, OnlineUi::MutedText(palette));
-    label->setPalette(palette);
+    label->setProperty("onlineMuted", true);
     return label;
 }
 
 QLabel* MakeSectionTitle(const QString& text, QWidget* parent) {
     auto* label = new QLabel(text, parent);
-    QFont font = label->font();
-    font.setBold(true);
-    font.setPointSizeF(font.pointSizeF() * 1.15);
-    label->setFont(font);
+    label->setTextFormat(Qt::PlainText);
+    SetHeading(label, 8);
     return label;
 }
 
 QLabel* MakeEmptyState(const QString& text, QWidget* parent) {
     auto* label = MakeMuted(text, parent);
     label->setAlignment(Qt::AlignCenter);
-    label->setMinimumHeight(80);
+    label->setObjectName(QStringLiteral("OnlineEmpty"));
+    label->setMinimumHeight(108);
     return label;
+}
+
+void SetErrorState(QLabel* label, bool error) {
+    if (label->property("onlineError").toBool() != error) {
+        label->setProperty("onlineError", error);
+        label->style()->unpolish(label);
+        label->style()->polish(label);
+    }
 }
 
 QListWidget* MakePlainList(QWidget* parent) {
@@ -192,10 +224,12 @@ NextendoAccountDialog::NextendoAccountDialog(NextendoController* controller_,
     : QDialog(parent), controller(controller_), system(system_) {
     setWindowTitle(tr("Online"));
     setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
-    resize(880, 620);
-    setMinimumSize(720, 520);
+    resize(920, 646);
+    setMinimumSize(740, 560);
 
     root = new QStackedWidget(this);
+    root->setObjectName(QStringLiteral("OnlineRoot"));
+    root->setAttribute(Qt::WA_StyledBackground);
     root->addWidget(BuildWelcome());
     root->addWidget(BuildSignedIn());
 
@@ -206,7 +240,10 @@ NextendoAccountDialog::NextendoAccountDialog(NextendoController* controller_,
     ApplyStyle();
 
     message_timer.setSingleShot(true);
-    connect(&message_timer, &QTimer::timeout, this, [this] { message_label->clear(); });
+    connect(&message_timer, &QTimer::timeout, this, [this] {
+        message_label->hide();
+        welcome_notice->hide();
+    });
 
     connect(controller, &NextendoController::AccountLinked, this,
             &NextendoAccountDialog::OnLinkStateChanged);
@@ -224,16 +261,15 @@ NextendoAccountDialog::NextendoAccountDialog(NextendoController* controller_,
     connect(controller, &NextendoController::StatusChanged, this,
             [this](const QString& message) { ShowMessage(message); });
     connect(controller, &NextendoController::SignInUrlReady, this, [this](const QString& url) {
-        welcome_link->setText(url);
-        welcome_link->setVisible(true);
-        welcome_hint->setText(tr("Finish signing in in your browser. If nothing opened, copy "
-                                 "this link into any browser:"));
+        sign_in_url = url;
+        welcome_browser_options->show();
     });
     connect(controller, &NextendoController::SignInFinished, this, [this] {
         sign_in_button->setEnabled(true);
-        sign_in_button->setText(tr("Sign in with your Online account"));
-        welcome_link->setVisible(false);
-        welcome_hint->clear();
+        sign_in_button->setText(tr("Sign in with browser"));
+        sign_in_url.clear();
+        welcome_browser_options->hide();
+        welcome_hint->setText(tr("You’ll continue on the Eden Online website."));
     });
 
     // Friends refresh a little faster while the window is open.
@@ -256,10 +292,14 @@ void NextendoAccountDialog::changeEvent(QEvent* event) {
     // The window is modeless, so only while it has the focus.
     if (event->type() == QEvent::ActivationChange) {
         system.HIDCore().SetGuestInputSuspended(isActiveWindow());
-    } else if (event->type() == QEvent::PaletteChange) {
+    } else if ((event->type() == QEvent::ApplicationPaletteChange ||
+                event->type() == QEvent::StyleChange) &&
+               root && sidebar && property("onlineDark").toBool() != UseDarkAppearance()) {
+        ApplyStyle();
         UpdateHeader();
         UpdateFriends();
         UpdateRequests();
+        LoadProfileFields();
     }
     QDialog::changeEvent(event);
 }
@@ -271,23 +311,97 @@ void NextendoAccountDialog::ShowPage(int page) {
 }
 
 void NextendoAccountDialog::ApplyStyle() {
-    // Palette references only: the window follows the app's light or dark theme.
-    setStyleSheet(QStringLiteral(
-        "#OnlineHeader { background: palette(base); border-bottom: 1px solid palette(mid); }"
-        "#OnlineNav { background: transparent; border: none; outline: 0; }"
-        "#OnlineNav::item { padding: 9px 12px; margin: 1px 0; border-radius: 7px; }"
-        "#OnlineNav::item:hover { background: palette(alternate-base); }"
-        "#OnlineNav::item:selected { background: palette(highlight);"
-        " color: palette(highlighted-text); }"
-        "#OnlineList { background: transparent; }"
-        "#OnlineCard { background: palette(base); border: 1px solid palette(mid);"
-        " border-radius: 12px; }"
-        "#OnlineCard QLabel { background: transparent; }"
-        "#OnlineWelcome { background: palette(base); border: 1px solid palette(mid);"
-        " border-radius: 16px; }"
-        "#OnlineWelcome QLabel { background: transparent; }"
-        "#OnlineRow { border-bottom: 1px solid palette(midlight); }"
-        "#OnlinePrimary { padding: 7px 18px; font-weight: bold; }"));
+    const bool dark = UseDarkAppearance();
+    setProperty("onlineDark", dark);
+    const QString canvas = dark ? QStringLiteral("#141823") : QStringLiteral("#f5f6fb");
+    const QString surface = dark ? QStringLiteral("#1d2332") : QStringLiteral("#ffffff");
+    const QString border = dark ? QStringLiteral("#394359") : QStringLiteral("#c9d0df");
+    const QString ink = dark ? QStringLiteral("#eef1fa") : QStringLiteral("#171d31");
+    const QString muted = dark ? QStringLiteral("#aeb9d0") : QStringLiteral("#48546e");
+    const QString accent = dark ? QStringLiteral("#b8adff") : QStringLiteral("#5240ad");
+    const QString selection = dark ? QStringLiteral("#353057") : QStringLiteral("#e9e4fd");
+    const QString error = dark ? QStringLiteral("#ffb0ae") : QStringLiteral("#982f3c");
+
+    QPalette online_palette = palette();
+    online_palette.setColor(QPalette::Window, QColor(canvas));
+    online_palette.setColor(QPalette::Base, QColor(surface));
+    online_palette.setColor(QPalette::WindowText, QColor(ink));
+    online_palette.setColor(QPalette::Text, QColor(ink));
+    online_palette.setColor(QPalette::PlaceholderText, QColor(muted));
+    online_palette.setColor(QPalette::Highlight, QColor(accent));
+    online_palette.setColor(QPalette::HighlightedText,
+                            QColor(dark ? QStringLiteral("#16112f") : QStringLiteral("#ffffff")));
+    setPalette(online_palette);
+
+    setStyleSheet(QStringLiteral(R"(
+        #OnlineRoot { background: @canvas; }
+        #OnlineRoot QLabel { color: @ink; background: transparent; border: none; }
+        #OnlineRoot QLabel[onlineMuted="true"] { color: @muted; }
+        #OnlineRoot QLabel[onlineError="true"] { color: @error; }
+        #OnlineRoot #OnlineBrand {
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                                        stop:0 #17192f, stop:0.55 #26204c, stop:1 #403073);
+            border: 1px solid #51437d; border-radius: 18px;
+        }
+        #OnlineRoot #OnlineBrand QLabel { color: #f8f6ff; }
+        #OnlineRoot #OnlineBrand QLabel[onlineMuted="true"] { color: #d5cdec; }
+        #OnlineRoot #OnlineRail {
+            background: @surface; border-right: 1px solid @border;
+        }
+        #OnlineRoot #OnlineHeader, #OnlineRoot #OnlineCard {
+            background: @surface; border: 1px solid @border; border-radius: 14px;
+        }
+        #OnlineRoot #OnlineEmpty {
+            background: @surface; border: 1px dashed @border; border-radius: 12px;
+            padding: 12px;
+        }
+        #OnlineRoot #OnlineNav, #OnlineRoot #OnlineList {
+            background: transparent; border: none; color: @ink;
+        }
+        #OnlineRoot #OnlineProfileScroll, #OnlineRoot #OnlineProfilePage {
+            background: @canvas; border: none;
+        }
+        #OnlineRoot #OnlineNav::item {
+            padding: 10px 14px; margin: 2px 0; border-radius: 8px; color: @ink;
+        }
+        #OnlineRoot #OnlineNav::item:hover { background: @canvas; }
+        #OnlineRoot #OnlineNav::item:selected { background: @selection; color: @ink; }
+        #OnlineRoot #OnlineNav::item:focus { border: 1px solid @accent; }
+        #OnlineRoot #OnlineRow {
+            background: @surface; border: 1px solid @border; border-radius: 10px;
+        }
+        #OnlineRoot QPushButton, #OnlineRoot QToolButton {
+            background: @surface; color: @ink; border: 1px solid @border;
+            border-radius: 8px; padding: 7px 13px;
+        }
+        #OnlineRoot QPushButton:hover, #OnlineRoot QToolButton:hover,
+        #OnlineRoot QToolButton:checked { background: @selection; }
+        #OnlineRoot QPushButton:focus, #OnlineRoot QToolButton:focus,
+        #OnlineRoot QLineEdit:focus, #OnlineRoot QPlainTextEdit:focus { border-color: @accent; }
+        #OnlineRoot QPushButton:disabled { color: @muted; background: @canvas; }
+        #OnlineRoot #OnlinePrimary {
+            color: #ffffff; background: #5d46bc; border: 1px solid #5d46bc; font-weight: 600;
+        }
+        #OnlineRoot #OnlinePrimary:hover { background: #5139a8; }
+        #OnlineRoot #OnlinePrimary:focus { border-color: #ffffff; }
+        #OnlineRoot #OnlinePrimary:disabled {
+            background: @selection; color: @ink; border-color: @border;
+        }
+        #OnlineRoot QLineEdit, #OnlineRoot QPlainTextEdit {
+            background: @surface; color: @ink; placeholder-text-color: @muted;
+            border: 1px solid @border; border-radius: 8px; padding: 7px 10px;
+            selection-background-color: @selection; selection-color: @ink;
+        }
+        #OnlineRoot QCheckBox { color: @ink; background: transparent; }
+    )")
+                      .replace(QStringLiteral("@canvas"), canvas)
+                      .replace(QStringLiteral("@surface"), surface)
+                      .replace(QStringLiteral("@border"), border)
+                      .replace(QStringLiteral("@ink"), ink)
+                      .replace(QStringLiteral("@muted"), muted)
+                      .replace(QStringLiteral("@accent"), accent)
+                      .replace(QStringLiteral("@selection"), selection)
+                      .replace(QStringLiteral("@error"), error));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -296,92 +410,85 @@ void NextendoAccountDialog::ApplyStyle() {
 QWidget* NextendoAccountDialog::BuildWelcome() {
     auto* page = new QWidget;
 
-    auto* card = new QFrame(page);
-    card->setObjectName(QStringLiteral("OnlineWelcome"));
-    card->setMaximumWidth(460);
+    auto* brand = new QFrame(page);
+    brand->setObjectName(QStringLiteral("OnlineBrand"));
+    auto* brand_title = new QLabel(tr("Eden Online"), brand);
+    brand_title->setWordWrap(true);
+    SetHeading(brand_title, 19);
+    auto* brand_description = MakeMuted(
+        tr("See who’s online, manage friend requests, and update your Eden profile."), brand);
+    auto* brand_layout = new QVBoxLayout(brand);
+    brand_layout->setContentsMargins(32, 32, 32, 32);
+    brand_layout->setSpacing(14);
+    brand_layout->addStretch(1);
+    brand_layout->addWidget(EdenMark(76, brand), 0, Qt::AlignLeading);
+    brand_layout->addSpacing(6);
+    brand_layout->addWidget(brand_title);
+    brand_layout->addWidget(brand_description);
+    brand_layout->addStretch(1);
 
-    auto* logo = new QLabel(card);
-    logo->setAlignment(Qt::AlignCenter);
-    {
-        // A soft disc in the highlight color, as a quiet emblem of the online area.
-        const qreal dpr = devicePixelRatioF();
-        QPixmap emblem(qRound(64 * dpr), qRound(64 * dpr));
-        emblem.fill(Qt::transparent);
-        QPainter painter(&emblem);
-        painter.setRenderHint(QPainter::Antialiasing);
-        QColor ring = palette().color(QPalette::Highlight);
-        painter.setPen(QPen(ring, 5 * dpr));
-        ring.setAlphaF(0.15f);
-        painter.setBrush(ring);
-        painter.drawEllipse(QRectF(4 * dpr, 4 * dpr, 56 * dpr, 56 * dpr));
-        painter.end();
-        emblem.setDevicePixelRatio(dpr);
-        logo->setPixmap(emblem);
-    }
+    auto* actions = new QWidget(page);
+    auto* title = MakeSectionTitle(tr("Sign in to Online"), actions);
+    title->setWordWrap(true);
 
-    auto* title = new QLabel(tr("Online"), card);
-    title->setAlignment(Qt::AlignCenter);
-    QFont title_font = title->font();
-    title_font.setPointSizeF(title_font.pointSizeF() * 1.9);
-    title_font.setBold(true);
-    title->setFont(title_font);
-
-    auto* subtitle = MakeMuted(tr("See when your friends are online and what they play, add new "
-                                  "friends and keep the same profile picture in Eden and on "
-                                  "the website."),
-                               card);
-    subtitle->setAlignment(Qt::AlignCenter);
-
-    sign_in_button = new QPushButton(tr("Sign in with your Online account"), card);
+    sign_in_button = new QPushButton(tr("Sign in with browser"), actions);
     sign_in_button->setObjectName(QStringLiteral("OnlinePrimary"));
     sign_in_button->setDefault(true);
+    sign_in_button->setMinimumHeight(42);
     sign_in_button->setCursor(Qt::PointingHandCursor);
     connect(sign_in_button, &QPushButton::clicked, this, [this] {
         sign_in_button->setEnabled(false);
-        sign_in_button->setText(tr("Waiting for your browser..."));
+        sign_in_button->setText(tr("Waiting for browser…"));
         welcome_hint->setText(tr("Finish signing in in your browser, then come back here."));
         controller->SignIn();
     });
 
-    auto* create_button = new QPushButton(tr("Create an account"), card);
-    create_button->setFlat(true);
+    auto* create_button = new QPushButton(tr("Create an account"), actions);
+    create_button->setAutoDefault(false);
+    create_button->setMinimumHeight(42);
     create_button->setCursor(Qt::PointingHandCursor);
     connect(create_button, &QPushButton::clicked, this,
             [this] { OpenWebsite(QStringLiteral("/register")); });
 
-    welcome_hint = MakeMuted(QString{}, card);
-    welcome_hint->setAlignment(Qt::AlignCenter);
-    welcome_link = new QLineEdit(card);
-    welcome_link->setReadOnly(true);
-    welcome_link->setVisible(false);
+    welcome_hint = MakeMuted(tr("You’ll continue on the Eden Online website."), actions);
+    welcome_browser_options = new QWidget(actions);
+    auto* browser_options = new QHBoxLayout(welcome_browser_options);
+    browser_options->setContentsMargins(0, 0, 0, 0);
+    auto* retry = new QPushButton(tr("Open browser again"), welcome_browser_options);
+    auto* copy = new QPushButton(tr("Copy sign-in link"), welcome_browser_options);
+    retry->setAutoDefault(false);
+    copy->setAutoDefault(false);
+    connect(retry, &QPushButton::clicked, this,
+            [this] { QDesktopServices::openUrl(QUrl(sign_in_url)); });
+    connect(copy, &QPushButton::clicked, this, [this] {
+        QGuiApplication::clipboard()->setText(sign_in_url);
+        ShowMessage(tr("Sign-in link copied."));
+    });
+    browser_options->addWidget(retry);
+    browser_options->addWidget(copy);
+    browser_options->addStretch(1);
+    welcome_browser_options->hide();
+    welcome_notice = MakeMuted(QString{}, actions);
+    welcome_notice->hide();
 
-    auto* privacy = MakeMuted(tr("Signing in happens on the website: Eden never sees your "
-                                 "password."),
-                              card);
-    privacy->setAlignment(Qt::AlignCenter);
-    QFont small = privacy->font();
-    small.setPointSizeF(small.pointSizeF() * 0.9);
-    privacy->setFont(small);
+    auto* actions_layout = new QVBoxLayout(actions);
+    actions_layout->setContentsMargins(16, 12, 20, 12);
+    actions_layout->setSpacing(12);
+    actions_layout->addStretch(1);
+    actions_layout->addWidget(title);
+    actions_layout->addWidget(welcome_hint);
+    actions_layout->addSpacing(10);
+    actions_layout->addWidget(sign_in_button);
+    actions_layout->addWidget(create_button);
+    actions_layout->addWidget(welcome_browser_options);
+    actions_layout->addWidget(welcome_notice);
+    actions_layout->addStretch(1);
 
-    auto* card_layout = new QVBoxLayout(card);
-    card_layout->setContentsMargins(36, 32, 36, 28);
-    card_layout->setSpacing(12);
-    card_layout->addWidget(logo);
-    card_layout->addWidget(title);
-    card_layout->addWidget(subtitle);
-    card_layout->addSpacing(8);
-    card_layout->addWidget(sign_in_button);
-    card_layout->addWidget(create_button);
-    card_layout->addWidget(welcome_hint);
-    card_layout->addWidget(welcome_link);
-    card_layout->addSpacing(4);
-    card_layout->addWidget(privacy);
-
-    auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(24, 24, 24, 24);
-    layout->addStretch(1);
-    layout->addWidget(card, 0, Qt::AlignHCenter);
-    layout->addStretch(1);
+    auto* layout = new QHBoxLayout(page);
+    layout->setContentsMargins(22, 22, 22, 22);
+    layout->setSpacing(24);
+    layout->addWidget(brand, 5);
+    layout->addWidget(actions, 6);
     return page;
 }
 
@@ -390,13 +497,11 @@ QWidget* NextendoAccountDialog::BuildHeader() {
     header->setObjectName(QStringLiteral("OnlineHeader"));
 
     header_avatar = new QLabel(header);
-    header_avatar->setFixedSize(72, 72);
+    header_avatar->setFixedSize(kAccountAvatarSize, kAccountAvatarSize);
 
     header_name = new QLabel(header);
-    QFont name_font = header_name->font();
-    name_font.setPointSizeF(name_font.pointSizeF() * 1.6);
-    name_font.setBold(true);
-    header_name->setFont(name_font);
+    header_name->setTextFormat(Qt::PlainText);
+    SetHeading(header_name, 4);
 
     header_code = MakeMuted(QString{}, header);
     header_code->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -438,72 +543,84 @@ QWidget* NextendoAccountDialog::BuildHeader() {
         }
     });
 
-    auto* buttons = new QVBoxLayout;
-    buttons->addStretch(1);
-    auto* button_row = new QHBoxLayout;
-    button_row->addWidget(edit_profile);
-    button_row->addWidget(sign_out);
-    buttons->addLayout(button_row);
-    buttons->addStretch(1);
+    edit_profile->setAutoDefault(false);
+    sign_out->setAutoDefault(false);
 
     auto* layout = new QHBoxLayout(header);
-    layout->setContentsMargins(24, 18, 24, 18);
-    layout->setSpacing(16);
+    layout->setContentsMargins(18, 14, 18, 14);
+    layout->setSpacing(14);
     layout->addWidget(header_avatar);
     layout->addLayout(info, 1);
-    layout->addLayout(buttons);
+    layout->addWidget(edit_profile);
+    layout->addWidget(sign_out);
     return header;
 }
 
 QWidget* NextendoAccountDialog::BuildSignedIn() {
     auto* page = new QWidget;
 
-    sidebar = new QListWidget(page);
+    auto* rail = new QFrame(page);
+    rail->setObjectName(QStringLiteral("OnlineRail"));
+    sidebar = new QListWidget(rail);
     sidebar->setObjectName(QStringLiteral("OnlineNav"));
-    sidebar->setFixedWidth(190);
+    sidebar->setAccessibleName(tr("Online sections"));
+    sidebar->setFrameShape(QFrame::NoFrame);
+    sidebar->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     sidebar->addItem(tr("Friends"));
     sidebar->addItem(tr("Requests"));
     sidebar->addItem(tr("Add friend"));
     sidebar->addItem(tr("Profile"));
+    auto* rail_title = new QLabel(tr("Online"), rail);
+    SetHeading(rail_title, 4);
+    auto* rail_brand = new QHBoxLayout;
+    rail_brand->setSpacing(9);
+    rail_brand->addWidget(EdenMark(29, rail));
+    rail_brand->addWidget(rail_title, 1);
+    auto* rail_layout = new QVBoxLayout(rail);
+    rail_layout->setContentsMargins(14, 22, 14, 14);
+    rail_layout->setSpacing(22);
+    rail_layout->addLayout(rail_brand);
+    rail_layout->addWidget(sidebar, 1);
+    rail->setMinimumWidth(155);
+    rail->setMaximumWidth(195);
 
     pages = new QStackedWidget(page);
     pages->addWidget(BuildFriendsPage());
     pages->addWidget(BuildRequestsPage());
     pages->addWidget(BuildAddFriendPage());
-    pages->addWidget(BuildProfilePage());
+    auto* profile_scroll = new QScrollArea(pages);
+    profile_scroll->setObjectName(QStringLiteral("OnlineProfileScroll"));
+    profile_scroll->setWidgetResizable(true);
+    profile_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto* profile_page = BuildProfilePage();
+    profile_page->setObjectName(QStringLiteral("OnlineProfilePage"));
+    profile_page->setAttribute(Qt::WA_StyledBackground);
+    profile_scroll->setWidget(profile_page);
+    pages->addWidget(profile_scroll);
     connect(sidebar, &QListWidget::currentRowChanged, this, [this](int row) {
         if (row < 0) {
             return;
         }
         pages->setCurrentIndex(row);
-        if (row == kAddFriendPage) {
-            lookup_input->setFocus();
-        } else if (row == kProfilePage) {
+        if (row == kProfilePage) {
             LoadProfileFields();
         }
     });
 
     message_label = MakeMuted(QString{}, page);
-
-    auto* body = new QHBoxLayout;
-    body->setContentsMargins(16, 16, 20, 8);
-    body->setSpacing(16);
-    body->addWidget(sidebar);
+    message_label->hide();
+    auto* body = new QVBoxLayout;
+    body->setContentsMargins(24, 22, 24, 20);
+    body->setSpacing(22);
+    body->addWidget(BuildHeader());
+    body->addWidget(message_label);
     body->addWidget(pages, 1);
 
-    auto* footer = new QHBoxLayout;
-    footer->setContentsMargins(24, 4, 20, 12);
-    footer->addWidget(message_label, 1);
-    auto* close_button = new QPushButton(tr("Close"), page);
-    connect(close_button, &QPushButton::clicked, this, &QDialog::close);
-    footer->addWidget(close_button);
-
-    auto* layout = new QVBoxLayout(page);
+    auto* layout = new QHBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
-    layout->addWidget(BuildHeader());
+    layout->addWidget(rail);
     layout->addLayout(body, 1);
-    layout->addLayout(footer);
     return page;
 }
 
@@ -512,6 +629,7 @@ QWidget* NextendoAccountDialog::BuildFriendsPage() {
 
     friend_search = new QLineEdit(page);
     friend_search->setPlaceholderText(tr("Search by name or friend code"));
+    friend_search->setAccessibleName(tr("Search friends"));
     friend_search->setClearButtonEnabled(true);
     connect(friend_search, &QLineEdit::textChanged, this,
             &NextendoAccountDialog::ApplyFriendFilter);
@@ -537,15 +655,35 @@ QWidget* NextendoAccountDialog::BuildFriendsPage() {
     friends_empty = MakeEmptyState(QString{}, page);
 
     auto* search_row = new QHBoxLayout;
+    search_row->setSpacing(9);
     search_row->addWidget(friend_search, 1);
     search_row->addWidget(online_only);
 
+    auto* add_friend = new QPushButton(tr("Add friend"), page);
+    add_friend->setObjectName(QStringLiteral("OnlinePrimary"));
+    add_friend->setAutoDefault(false);
+    connect(add_friend, &QPushButton::clicked, this, [this] {
+        ShowPage(kAddFriendPage);
+        lookup_input->setFocus();
+    });
+    auto* heading = new QHBoxLayout;
+    heading->addWidget(MakeSectionTitle(tr("Friends"), page), 1);
+    heading->addWidget(add_friend);
+
     auto* layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(MakeSectionTitle(tr("Friends"), page));
+    layout->setSpacing(12);
+    layout->addLayout(heading);
     layout->addLayout(search_row);
-    layout->addWidget(friends_list, 1);
-    layout->addWidget(friends_empty);
+    friend_results = new QStackedWidget(page);
+    friend_results->addWidget(friends_list);
+    auto* empty_page = new QWidget(friend_results);
+    auto* empty_layout = new QVBoxLayout(empty_page);
+    empty_layout->setContentsMargins(0, 0, 0, 0);
+    empty_layout->addWidget(friends_empty);
+    empty_layout->addStretch(1);
+    friend_results->addWidget(empty_page);
+    layout->addWidget(friend_results, 1);
     return page;
 }
 
@@ -559,6 +697,7 @@ QWidget* NextendoAccountDialog::BuildRequestsPage() {
 
     auto* layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(12);
     layout->addWidget(MakeSectionTitle(tr("Friend requests"), page));
     layout->addWidget(incoming_list, 3);
     layout->addWidget(incoming_empty);
@@ -576,7 +715,8 @@ QWidget* NextendoAccountDialog::BuildAddFriendPage() {
     lookup_input->setAccessibleName(tr("Friend code or username"));
     lookup_input->setClearButtonEnabled(true);
     lookup_button = new QPushButton(tr("Search"), page);
-    lookup_button->setDefault(false);
+    lookup_button->setObjectName(QStringLiteral("OnlinePrimary"));
+    lookup_button->setAutoDefault(false);
     connect(lookup_button, &QPushButton::clicked, this, &NextendoAccountDialog::LookupPlayer);
     connect(lookup_input, &QLineEdit::returnPressed, this, &NextendoAccountDialog::LookupPlayer);
 
@@ -619,10 +759,8 @@ QWidget* NextendoAccountDialog::BuildAddFriendPage() {
     auto* layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(MakeSectionTitle(tr("Add a friend"), page));
-    layout->addWidget(MakeMuted(tr("Ask your friend for their friend code or username. You'll "
-                                   "see who it is before sending the request."),
-                                page));
-    layout->addSpacing(6);
+    layout->addWidget(MakeMuted(tr("Enter a friend code or username to find their profile."), page));
+    layout->addSpacing(4);
     layout->addLayout(input_row);
     layout->addSpacing(10);
     layout->addWidget(preview_card);
@@ -633,23 +771,28 @@ QWidget* NextendoAccountDialog::BuildAddFriendPage() {
 QWidget* NextendoAccountDialog::BuildProfilePage() {
     auto* page = new QWidget;
 
-    // Picture
-    profile_avatar = new QLabel(page);
-    profile_avatar->setFixedSize(112, 112);
-    auto* change_picture = new QPushButton(tr("Change picture..."), page);
+    auto* picture = new QFrame(page);
+    picture->setObjectName(QStringLiteral("OnlineCard"));
+    profile_avatar = new QLabel(picture);
+    profile_avatar->setFixedSize(80, 80);
+    auto* change_picture = new QPushButton(tr("Change picture…"), picture);
     connect(change_picture, &QPushButton::clicked, this, &NextendoAccountDialog::ChoosePicture);
-    remove_picture_button = new QPushButton(tr("Remove picture"), page);
+    remove_picture_button = new QPushButton(tr("Remove picture"), picture);
     connect(remove_picture_button, &QPushButton::clicked, this,
             &NextendoAccountDialog::RemovePicture);
     auto* picture_buttons = new QVBoxLayout;
-    picture_buttons->addStretch(1);
-    picture_buttons->addWidget(change_picture);
-    picture_buttons->addWidget(remove_picture_button);
-    picture_buttons->addWidget(MakeMuted(tr("JPEG, PNG, WebP or GIF. The website shows the "
-                                            "same picture."),
-                                         page));
-    picture_buttons->addStretch(1);
-    auto* picture_row = new QHBoxLayout;
+    auto* picture_title = new QLabel(tr("Profile picture"), picture);
+    SetHeading(picture_title, 1);
+    picture_buttons->addWidget(picture_title);
+    picture_buttons->addWidget(MakeMuted(tr("This picture also appears on your web profile."),
+                                         picture));
+    auto* picture_actions = new QHBoxLayout;
+    picture_actions->addWidget(change_picture);
+    picture_actions->addWidget(remove_picture_button);
+    picture_actions->addStretch(1);
+    picture_buttons->addLayout(picture_actions);
+    auto* picture_row = new QHBoxLayout(picture);
+    picture_row->setContentsMargins(16, 14, 16, 14);
     picture_row->setSpacing(18);
     picture_row->addWidget(profile_avatar);
     picture_row->addLayout(picture_buttons, 1);
@@ -659,7 +802,7 @@ QWidget* NextendoAccountDialog::BuildProfilePage() {
     username_edit->setMaxLength(16);
     username_edit->setValidator(new QRegularExpressionValidator(
         QRegularExpression(QStringLiteral("[A-Za-z0-9_-]{0,16}")), username_edit));
-    username_save = new QPushButton(tr("Save"), page);
+    username_save = new QPushButton(tr("Save name"), page);
     username_save->setEnabled(false);
     connect(username_edit, &QLineEdit::textEdited, this, [this](const QString& text) {
         username_save->setEnabled(text.size() >= 3 &&
@@ -682,7 +825,7 @@ QWidget* NextendoAccountDialog::BuildProfilePage() {
     bio_edit->setTabChangesFocus(true);
     bio_edit->setFixedHeight(bio_edit->fontMetrics().lineSpacing() * 4 + 16);
     bio_counter = MakeMuted(QString{}, page);
-    bio_save = new QPushButton(tr("Save"), page);
+    bio_save = new QPushButton(tr("Save bio"), page);
     bio_save->setEnabled(false);
     connect(bio_edit, &QPlainTextEdit::textChanged, this,
             &NextendoAccountDialog::UpdateBioCounter);
@@ -710,7 +853,7 @@ QWidget* NextendoAccountDialog::BuildProfilePage() {
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
     layout->addWidget(MakeSectionTitle(tr("Profile"), page));
-    layout->addLayout(picture_row);
+    layout->addWidget(picture);
     layout->addSpacing(8);
     auto* username_label = new QLabel(tr("&Username"), page);
     username_label->setBuddy(username_edit);
@@ -746,8 +889,7 @@ void NextendoAccountDialog::OnLinkStateChanged() {
         bio_edit->clear();
         const bool waiting = controller->SignInInProgress();
         sign_in_button->setEnabled(!waiting);
-        sign_in_button->setText(waiting ? tr("Waiting for your browser...")
-                                        : tr("Sign in with your Online account"));
+        sign_in_button->setText(waiting ? tr("Waiting for browser…") : tr("Sign in with browser"));
         sign_in_button->setFocus();
     }
     UpdateHeader();
@@ -758,14 +900,10 @@ void NextendoAccountDialog::OnLinkStateChanged() {
 }
 
 void NextendoAccountDialog::ShowMessage(const QString& text, bool error) {
-    if (!message_label) {
-        return;
-    }
-    QPalette palette = message_label->palette();
-    palette.setColor(QPalette::WindowText,
-                     error ? QColor(196, 72, 62) : OnlineUi::MutedText(this->palette()));
-    message_label->setPalette(palette);
-    message_label->setText(text);
+    auto* label = controller->IsLinked() ? message_label : welcome_notice;
+    SetErrorState(label, error);
+    label->setText(text);
+    label->setVisible(!text.isEmpty());
     message_timer.start(error ? 10000 : 6000);
 }
 
@@ -796,7 +934,8 @@ void NextendoAccountDialog::UpdateHeader() {
     const bool playing = system.IsPoweredOn();
     const int status = playing ? 2 : 1;
     QPixmap avatar =
-        OnlineUi::Avatar(controller->OwnAvatar(), name, 72, palette(), devicePixelRatioF());
+        OnlineUi::Avatar(controller->OwnAvatar(), name, kAccountAvatarSize, palette(),
+                         devicePixelRatioF());
     OnlineUi::AddStatusDot(avatar, status, palette());
     header_avatar->setPixmap(avatar);
 
@@ -862,6 +1001,8 @@ void NextendoAccountDialog::UpdateFriends() {
         item->setData(SubtitleRole, PresenceLine(*person, game));
         item->setData(StatusRole, person->presence_status);
         item->setData(AvatarRole, avatar);
+        item->setData(Qt::AccessibleTextRole, QString::fromStdString(person->name));
+        item->setData(Qt::AccessibleDescriptionRole, item->data(SubtitleRole));
         item->setToolTip(person->bio.empty() ? QString::fromStdString(person->friend_code)
                                              : QString::fromStdString(person->bio));
         if (person->pid == selected) {
@@ -900,8 +1041,7 @@ void NextendoAccountDialog::ApplyFriendFilter() {
                                               : tr("No friend matches \"%1\".").arg(text);
     }
     friends_empty->setText(empty);
-    friends_empty->setVisible(!empty.isEmpty());
-    friends_list->setVisible(visible > 0);
+    friend_results->setCurrentIndex(visible > 0 ? 0 : 1);
 }
 
 void NextendoAccountDialog::UpdateRequests() {
@@ -918,6 +1058,7 @@ void NextendoAccountDialog::UpdateRequests() {
         avatar->setFixedSize(kRowAvatarSize, kRowAvatarSize);
         avatar->setPixmap(AvatarFor(person, kRowAvatarSize));
         auto* name = new QLabel(QString::fromStdString(person.name), row);
+        name->setTextFormat(Qt::PlainText);
         QFont bold = name->font();
         bold.setBold(true);
         name->setFont(bold);
@@ -968,7 +1109,7 @@ void NextendoAccountDialog::UpdateRequests() {
         }
 
         auto* item = new QListWidgetItem(view);
-        item->setSizeHint(QSize(0, kRowAvatarSize + 14));
+        item->setSizeHint(QSize(0, std::max(kRowAvatarSize, row->sizeHint().height()) + 6));
         view->setItemWidget(item, row);
     };
 
@@ -1137,7 +1278,7 @@ void NextendoAccountDialog::LoadProfileFields() {
     const auto& account = controller->Account();
     const QString name = QString::fromStdString(Common::NextendoAccount::GetUsername());
     profile_avatar->setPixmap(
-        OnlineUi::Avatar(controller->OwnAvatar(), name, 112, palette(), devicePixelRatioF()));
+        OnlineUi::Avatar(controller->OwnAvatar(), name, 80, palette(), devicePixelRatioF()));
     remove_picture_button->setEnabled(account.avatar_version != 0);
 
     // Never overwrite what the user is typing.
@@ -1164,9 +1305,7 @@ void NextendoAccountDialog::UpdateBioCounter() {
                                                     .arg(chars)
                                                     .arg(kBioMaxChars)
                                               : tr("%1 / %2").arg(chars).arg(kBioMaxChars));
-    QPalette p = bio_counter->palette();
-    p.setColor(QPalette::WindowText, ok ? OnlineUi::MutedText(palette()) : QColor(196, 72, 62));
-    bio_counter->setPalette(p);
+    SetErrorState(bio_counter, !ok);
     bio_save->setEnabled(ok && text.trimmed() !=
                                    QString::fromStdString(controller->Account().bio).trimmed());
 }
