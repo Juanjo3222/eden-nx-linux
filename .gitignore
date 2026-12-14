@@ -64,4 +64,4 @@ artifacts
 /install*
 vulkansdk*.exe
 *.tar.zst
-src/web_service/nextendo_secrets.h
+src/web_service/online_secrets.h

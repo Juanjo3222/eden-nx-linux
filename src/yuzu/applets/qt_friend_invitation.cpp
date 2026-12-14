@@ -11,9 +11,9 @@
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrent>
 #include "yuzu/applets/qt_friend_invitation.h"
-#include "common/nextendo_account.h"
+#include "common/online_account.h"
 #include "core/hle/result.h"
-#include "web_service/nextendo_api.h"
+#include "web_service/online_api.h"
 
 namespace {
 

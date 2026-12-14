@@ -7,7 +7,7 @@
 #include <string>
 #include <string_view>
 
-#include "common/nextendo_compatible_titles.h"
+#include "common/online_compatible_titles.h"
 
 namespace WebService::GameCatalog {
 

@@ -10,7 +10,7 @@
 #include "yuzu/main_window.h"
 
 #ifdef ENABLE_WEB_SERVICE
-#include "web_service/nextendo_api.h"
+#include "web_service/online_api.h"
 #endif
 
 namespace {

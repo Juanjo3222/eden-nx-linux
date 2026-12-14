@@ -36,7 +36,7 @@ jobs:
             echo "::error::NEXTENDO_CLIENT_ID secret is not set; the build would ship unauthenticated"
             exit 1
           fi
-          cat > src/web_service/nextendo_secrets.h <<EOF
+          cat > src/web_service/online_secrets.h <<EOF
           #pragma once
 
           namespace WebService::NextendoApi {

@@ -40,7 +40,7 @@
 #include "core/hle/service/ns/platform_service_manager.h"
 #include "core/loader/loader.h"
 #ifdef ENABLE_WEB_SERVICE
-#include "web_service/nextendo_api.h"
+#include "web_service/online_api.h"
 #endif
 
 namespace Service::AM::Frontend {

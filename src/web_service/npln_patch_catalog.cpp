@@ -16,7 +16,7 @@
 
 #include "common/fs/path_util.h"
 #include "common/logging.h"
-#include "web_service/nextendo_api.h"
+#include "web_service/online_api.h"
 #include "web_service/npln_patch_catalog.h"
 #include "web_service/npln_patch_manifest.h"
 #include "web_service/npln_patch_state.h"

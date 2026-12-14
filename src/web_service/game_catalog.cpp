@@ -14,8 +14,8 @@
 
 #include "common/fs/path_util.h"
 #include "common/logging.h"
-#include "web_service/nextendo_api.h"
-#include "common/nextendo_compatible_titles.h"
+#include "web_service/online_api.h"
+#include "common/online_compatible_titles.h"
 #include "web_service/game_catalog.h"
 #include "web_service/game_catalog_manifest.h"
 

@@ -186,7 +186,7 @@ public:
 
     std::filesystem::path GetShortcutPath(QtCommon::Game::ShortcutTarget target);
 
-    // [Nextendo] Online schedule / BCAT delivery packages (nextendo/nextendo_main_window.cpp).
+    // [Nextendo] Online schedule / BCAT delivery packages (nextendo/online_main_window.cpp).
     void OfferNextendoByamlDownload(u64 title_id);
     void NextendoByamlDownloadFromMenu(u64 title_id);
     void NextendoInstallSsbuMods(u64 title_id);
@@ -618,7 +618,7 @@ private:
 
     void InstallFirmware(const QString& location, bool recursive = false);
 
-    // [Nextendo] Hooks implemented in nextendo/nextendo_main_window.cpp.
+    // [Nextendo] Hooks implemented in nextendo/online_main_window.cpp.
     void NextendoInitialize();
     void NextendoConnectMenu();
     void NextendoOpenAccountPage(int page);

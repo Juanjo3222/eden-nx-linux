@@ -11,8 +11,8 @@ add_library(web_service STATIC
     game_catalog.h
     game_catalog_manifest.cpp
     game_catalog_manifest.h
-    nextendo_api.cpp
-    nextendo_api.h
+    online_api.cpp
+    online_api.h
     npln_patch_catalog.cpp
     npln_patch_catalog.h
     npln_patch_manifest.cpp

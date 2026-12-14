@@ -21,9 +21,9 @@
 #include "common/string_util.h"
 #include "common/swap.h"
 #include "core/core.h"
-#include "core/hle/kernel/svc/nextendo_deadline_watch.h"
+#include "core/hle/kernel/svc/online_deadline_watch.h"
 #include "core/hle/service/ipc_helpers.h"
-#include "core/hle/service/sockets/nextendo_uch.h"
+#include "core/hle/service/sockets/online_uch.h"
 #include "core/hle/service/sockets/sfdnsres.h"
 #include "core/hle/service/sockets/sockets.h"
 #include "core/hle/service/sockets/sockets_translate.h"
@@ -376,7 +376,7 @@ static void MaybeDelayNplnInit(const std::string& host) {
         LOG_INFO(Service, "[Nextendo] npln hold finished after {} ms", max_wait_ms);
 
         // [Nextendo][DIAG] Arm a short window during which any finite, non-trivial
-        // WaitSynchronization timeout gets logged -- see nextendo_deadline_watch.h. This is
+        // WaitSynchronization timeout gets logged -- see online_deadline_watch.h. This is
         // trying to directly OBSERVE the game's gRPC call deadline (if it's implemented as a
         // timed kernel wait) rather than continuing to guess at it via static binary analysis.
         Kernel::Svc::ArmNextendoDeadlineWatch(90000);

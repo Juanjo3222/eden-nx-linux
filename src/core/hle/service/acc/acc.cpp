@@ -23,9 +23,9 @@
 #include "common/fs/path_util.h"
 #include "common/hex_util.h"
 #include "common/logging.h"
-#include "common/nextendo_account.h"
-#include "common/nextendo_avatar.h"
-#include "common/nextendo_compatible_titles.h"
+#include "common/online_account.h"
+#include "common/online_avatar.h"
+#include "common/online_compatible_titles.h"
 #include "common/settings.h"
 #include <ranges>
 #include "common/stb.h"
@@ -37,9 +37,9 @@
 #include "core/file_sys/control_metadata.h"
 #include "core/file_sys/patch_manager.h"
 #include "core/hle/service/acc/acc.h"
-#include "core/hle/service/acc/nextendo_account_country.h"
-#include "core/hle/service/acc/nextendo_baas_nsa.h"
-#include "core/hle/service/acc/nextendo_cached_account_info.h"
+#include "core/hle/service/acc/online_account_country.h"
+#include "core/hle/service/acc/online_baas_nsa.h"
+#include "core/hle/service/acc/online_cached_account_info.h"
 #include "core/hle/service/acc/acc_aa.h"
 #include "core/hle/service/acc/acc_su.h"
 #include "core/hle/service/acc/acc_u0.h"
@@ -1320,7 +1320,7 @@ private:
     }
 
     // [Nextendo] The NSA handed to the running title: in Animal Crossing: New Horizons, the
-    // linked account's baasUserID (that of a real Switch, see nextendo_baas_nsa.h) so a Switch and
+    // linked account's baasUserID (that of a real Switch, see online_baas_nsa.h) so a Switch and
     // the emulator see each other as friends; the pid elsewhere and when it is unknown.
     u64 AnnouncedAccountId() const {
         const u64 account_id = GetEffectivePid();

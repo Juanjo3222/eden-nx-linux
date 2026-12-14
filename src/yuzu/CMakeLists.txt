@@ -250,30 +250,30 @@ add_executable(yuzu
     libqt_common.h libqt_common.cpp
     updater/update_dialog.h updater/update_dialog.cpp updater/update_dialog.ui
 
-    nextendo/nextendo_account_dialog.cpp
-    nextendo/nextendo_account_dialog.h
-    nextendo/nextendo_bcat_titles.h
-    nextendo/nextendo_controller.cpp
-    nextendo/nextendo_controller.h
-    nextendo/nextendo_game_invites.cpp
-    nextendo/nextendo_game_invites.h
-    nextendo/nextendo_main_window.cpp
-    nextendo/nextendo_package_bcat.h
-    nextendo/nextendo_save_sync.cpp
-    nextendo/nextendo_nat_test.cpp
-    nextendo/nextendo_nat_test.h
-    nextendo/nextendo_ssbu_mods.cpp
-    nextendo/nextendo_updater.cpp
-    nextendo/nextendo_updater.h
-    nextendo/nextendo_ssbu_mods.h
-    nextendo/nextendo_save_sync.h
-    nextendo/nextendo_splatoon3_bcat.h
-    nextendo/nextendo_toast.cpp
-    nextendo/nextendo_toast.h
-    nextendo/nextendo_ui.cpp
-    nextendo/nextendo_ui.h
-    nextendo/nextendo_zip.cpp
-    nextendo/nextendo_zip.h
+    online/online_account_dialog.cpp
+    online/online_account_dialog.h
+    online/online_bcat_titles.h
+    online/online_controller.cpp
+    online/online_controller.h
+    online/online_game_invites.cpp
+    online/online_game_invites.h
+    online/online_main_window.cpp
+    online/online_package_bcat.h
+    online/online_save_sync.cpp
+    online/online_nat_test.cpp
+    online/online_nat_test.h
+    online/online_ssbu_mods.cpp
+    online/online_updater.cpp
+    online/online_updater.h
+    online/online_ssbu_mods.h
+    online/online_save_sync.h
+    online/online_splatoon3_bcat.h
+    online/online_toast.cpp
+    online/online_toast.h
+    online/online_ui.cpp
+    online/online_ui.h
+    online/online_zip.cpp
+    online/online_zip.h
 
 )
 
@@ -440,7 +440,7 @@ endif()
 target_link_libraries(yuzu PRIVATE nlohmann_json::nlohmann_json)
 target_link_libraries(yuzu PRIVATE common core input_common frontend_common network video_core qt_common)
 target_link_libraries(yuzu PRIVATE Boost::headers Qt6::Widgets Qt6::Charts Qt6::Concurrent)
-# [Nextendo] In-memory ZIP for BCAT packages and cloud saves (nextendo/nextendo_zip.cpp).
+# [Nextendo] In-memory ZIP for BCAT packages and cloud saves (online/online_zip.cpp).
 target_link_libraries(yuzu PRIVATE QuaZip::QuaZip)
 target_link_libraries(yuzu PRIVATE ${PLATFORM_LIBRARIES} Threads::Threads)
 if (ENABLE_OPENGL)

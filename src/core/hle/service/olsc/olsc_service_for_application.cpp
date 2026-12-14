@@ -7,7 +7,7 @@
 #include "core/core.h"
 #include "core/hle/kernel/k_transfer_memory.h"
 #include "core/hle/service/cmif_serialization.h"
-#include "core/hle/service/olsc/nextendo_island.h"
+#include "core/hle/service/olsc/online_island.h"
 #include "core/hle/service/olsc/olsc_async_result.h"
 #include "core/hle/service/olsc/olsc_results.h"
 #include "core/hle/service/olsc/olsc_service_for_application.h"

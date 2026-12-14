@@ -25,17 +25,17 @@
 #include <fmt/ranges.h>
 
 #include "common/hex_util.h"
-#include "common/nextendo_nat.h"
+#include "common/online_nat.h"
 #include "common/socket_types.h"
 #include "common/swap.h"
 #include "core/arm/debug.h"
 #include "core/core.h"
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/kernel/k_thread.h"
-#include "core/hle/kernel/svc/nextendo_deadline_watch.h"
+#include "core/hle/kernel/svc/online_deadline_watch.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/sockets/bsd.h"
-#include "core/hle/service/sockets/nextendo_uch.h"
+#include "core/hle/service/sockets/online_uch.h"
 #include "core/hle/service/sockets/sfdnsres.h"
 #include "core/hle/service/sockets/sockets_translate.h"
 #include "core/hle/service/ssl/ssl_pending_registry.h"
@@ -2297,7 +2297,7 @@ std::pair<s32, Errno> BSD::RecvFromImpl(s32 fd, u32 flags, std::vector<u8>& mess
                           message.data(), static_cast<size_t>((std::max)(ret, 0))}));
 
             // nncs reply is 4x u32 BE: [type][ext port][ext ip][server ip]. Remember the ext
-            // ip so nextendo_nat_rewrite.cpp can fix up ReplaceURL's stale station address.
+            // ip so online_nat_rewrite.cpp can fix up ReplaceURL's stale station address.
             if (ret == 16 && (addr_in.portno == 10025 || addr_in.portno == 10125)) {
                 Common::NextendoNat::SetObservedExternalIp(
                     {message[8], message[9], message[10], message[11]});

@@ -17,7 +17,7 @@
 #include "common/fs/fs_types.h"
 #include "common/fs/path_util.h"
 #include "common/fs/symlink.h"
-#include "common/nextendo_account.h"
+#include "common/online_account.h"
 #include "common/settings.h"
 #include "common/string_util.h"
 #include "core/file_sys/savedata_factory.h"

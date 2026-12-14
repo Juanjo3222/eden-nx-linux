@@ -24,10 +24,10 @@
 #include "core/core.h"
 #include "core/hle/kernel/k_event.h"
 #include "core/hle/service/acc/errors.h"
-#include "core/hle/service/acc/nextendo_baas_nsa.h"
-#include "common/nextendo_account.h"
-#include "common/nextendo_friends.h"
-#include "common/nextendo_nat.h"
+#include "core/hle/service/acc/online_baas_nsa.h"
+#include "common/online_account.h"
+#include "common/online_friends.h"
+#include "common/online_nat.h"
 #include "core/hle/service/friend/friend.h"
 #include "core/hle/service/friend/friend_interface.h"
 #include "core/hle/service/ipc_helpers.h"
@@ -68,7 +68,7 @@ static_assert(offsetof(FriendImpl, is_valid) == 0x128);
 #pragma pack(pop)
 
 // [Nextendo] InGame never leaves "0" for a hosted private battle even once NAT resolution is
-// confirmed (nextendo_nat_rewrite.h fixes the station data itself). Same-length in-place fix.
+// confirmed (online_nat_rewrite.h fixes the station data itself). Same-length in-place fix.
 bool FixupInGameFlag(std::string& app_field) {
     if (!Common::NextendoNat::GetObservedExternalIp()) {
         return false;
@@ -199,7 +199,7 @@ bool IsUno(Core::System& system) {
 // List a friend under the id their own client announces: account id on hardware, pid on emulators.
 // `prefer_nsa` is the NPLN title override: friends use NSA regardless of platform.
 // In a title where every client announces the baasUserID (Animal Crossing: New Horizons, see
-// nextendo_baas_nsa.h), every friend is listed by their "nsa" as well.
+// online_baas_nsa.h), every friend is listed by their "nsa" as well.
 u64 FriendAdvertisedId(const Common::NextendoFriends::Entry& entry, bool prefer_nsa) {
     if ((prefer_nsa || Service::Account::IsBaasNsaModeActive()) && entry.account_id != 0) {
         return entry.account_id;

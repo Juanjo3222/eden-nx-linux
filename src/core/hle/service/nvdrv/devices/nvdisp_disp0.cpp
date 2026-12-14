@@ -8,7 +8,7 @@
 
 #include "common/assert.h"
 #include "common/logging.h"
-#include "common/nextendo_online_tuning.h"
+#include "common/online_tuning.h"
 #include "core/core.h"
 #include "core/core_timing.h"
 #include "core/hle/service/nvdrv/core/container.h"

@@ -102,18 +102,18 @@ add_library(
     scm_rev.h
     scope_exit.h
     scratch_buffer.h
-    nextendo_account.cpp
-    nextendo_account.h
-    nextendo_avatar.cpp
-    nextendo_avatar.h
-    nextendo_compatible_titles.h
-    nextendo_friends.cpp
-    nextendo_friends.h
-    nextendo_nat.cpp
-    nextendo_nat.h
-    nextendo_online_tuning.h
-    nextendo_outgoing_requests.cpp
-    nextendo_outgoing_requests.h
+    online_account.cpp
+    online_account.h
+    online_avatar.cpp
+    online_avatar.h
+    online_compatible_titles.h
+    online_friends.cpp
+    online_friends.h
+    online_nat.cpp
+    online_nat.h
+    online_tuning.h
+    online_outgoing_requests.cpp
+    online_outgoing_requests.h
     settings.cpp
     settings.h
     settings_common.cpp
