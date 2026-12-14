@@ -915,6 +915,7 @@ Friend ParseFriend(const nlohmann::json& json) {
             out.detail = JsonValue<std::string>(*presence, "detail", {});
             out.since = JsonValue<std::string>(*presence, "since", {});
             out.where = JsonValue<std::string>(*presence, "where", {});
+            out.device = JsonValue<std::string>(*presence, "app", {});
             out.presence_status = out.app_id.empty() ? 1 : 2;
         }
     }

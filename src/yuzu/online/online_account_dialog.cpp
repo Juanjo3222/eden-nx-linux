@@ -596,14 +596,36 @@ public:
     }
 };
 
-// "Playing Mario Kart 8 Deluxe" / "Online in Eden" / "Last seen 3 h ago".
+// "Playing Mario Kart 8 Deluxe on the Nintendo Switch" / "Online on the Eden Emulator" /
+// "Last seen 3 h ago", worded like the website.
 QString PresenceLine(const Api::Friend& person, const QString& game_name) {
-    switch (person.presence_status) {
-    case 2:
+    const bool on_switch = person.device == "Nintendo Switch";
+    const bool on_eden = person.device == "Eden Emulator" ||
+                         (person.device.empty() && person.where == "app");
+
+    if (person.presence_status == 2 && !game_name.isEmpty()) {
+        if (on_switch) {
+            return OnlineAccountDialog::tr("Playing %1 on the Nintendo Switch").arg(game_name);
+        }
+        if (on_eden) {
+            return OnlineAccountDialog::tr("Playing %1 on the Eden Emulator").arg(game_name);
+        }
         return OnlineAccountDialog::tr("Playing %1").arg(game_name);
+    }
+
+    switch (person.presence_status) {
     case 1:
-        return person.where == "web" ? OnlineAccountDialog::tr("Online on the website")
-                                     : OnlineAccountDialog::tr("Online in Eden");
+    case 2:
+        if (on_switch) {
+            return OnlineAccountDialog::tr("Online on the Nintendo Switch");
+        }
+        if (on_eden) {
+            return OnlineAccountDialog::tr("Online on the Eden Emulator");
+        }
+        if (person.where == "web") {
+            return OnlineAccountDialog::tr("Online on the website");
+        }
+        return OnlineAccountDialog::tr("Online");
     default: {
         const QString when = OnlineUi::RelativeTime(QString::fromStdString(person.last_seen));
         return when.isEmpty() ? OnlineAccountDialog::tr("Offline")
@@ -659,6 +681,9 @@ OnlineAccountDialog::OnlineAccountDialog(OnlineController* controller_,
     ApplyStyle();
 
     root = new QStackedWidget(this);
+    // Painted with the window's colour, so the emulator's theme never shows through.
+    root->setObjectName(QStringLiteral("OnlineRoot"));
+    root->setAttribute(Qt::WA_StyledBackground);
     root->addWidget(BuildWelcome());
     root->addWidget(BuildSignedIn());
 
@@ -759,8 +784,8 @@ void OnlineAccountDialog::ApplyStyle() {
     setPalette(colors);
 
     QString sheet = QStringLiteral(R"(
-        #OnlineWindow { background: $paper$; }
-        #OnlinePage, #OnlinePage QWidget { background: transparent; }
+        #OnlineWindow, #OnlineRoot, #OnlinePage { background: $paper$; }
+        #OnlinePage QWidget { background: transparent; }
         #OnlineWindow QLabel { color: $ink$; background: transparent; border: none; }
         #OnlineWindow QLabel[role="muted"] { color: $ink2$; }
         #OnlineWindow QLabel[role="faint"] { color: $ink3$; font-size: 13px; }

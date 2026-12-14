@@ -136,6 +136,7 @@ struct Friend {
     std::string last_seen;   // RFC3339; empty when unknown or hidden
     s32 presence_status = 0; // 0 offline, 1 online, 2 in a game
     std::string where;       // "web" | "app" | "private" when online outside a shared game
+    std::string device;      // where they are online: "Eden Emulator", "Nintendo Switch" or empty
     std::string app_id;      // title id of the game being played, 16 hex digits; else empty
     std::string app_name;    // the game's name as the playing emulator reported it
     std::string detail;
