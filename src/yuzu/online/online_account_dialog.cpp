@@ -69,7 +69,19 @@ constexpr int StatusRole = Qt::UserRole + 5;
 constexpr int AvatarRole = Qt::UserRole + 6;
 
 bool UseDarkAppearance() {
-    return UISettings::IsDarkTheme() || qApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark;
+#ifdef _WIN32
+    return UISettings::values.theme.empty() || UISettings::IsDarkTheme();
+#else
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    return UISettings::IsDarkTheme() ||
+           QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
+#else
+    const QPalette defaults;
+    return UISettings::IsDarkTheme() ||
+           defaults.color(QPalette::WindowText).lightness() >
+               defaults.color(QPalette::Window).lightness();
+#endif
+#endif
 }
 
 void SetHeading(QWidget* widget, qreal points) {
