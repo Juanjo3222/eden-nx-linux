@@ -14,6 +14,7 @@
 
 #include "common/fs/path_util.h"
 #include "common/logging.h"
+#include "web_service/nextendo_api.h"
 #include "common/nextendo_compatible_titles.h"
 #include "web_service/game_catalog.h"
 #include "web_service/game_catalog_manifest.h"
@@ -101,7 +102,7 @@ Cached LoadCache() {
 
 // Returns true when a verified catalog (new or unchanged) was confirmed by the server.
 bool Refresh(Cached& cached) {
-    httplib::Client client("https://nextendo.network");
+    httplib::Client client(NextendoApi::BaseUrl());
     client.set_connection_timeout(5);
     client.set_read_timeout(5);
     client.set_write_timeout(5);
@@ -164,6 +165,10 @@ bool Refresh(Cached& cached) {
 
 void Run() {
     Cached cached = LoadCache();
+    // The Online server has no signed game catalog yet: keep the verified local copy.
+    if (!NextendoApi::Features::Catalogs) {
+        return;
+    }
     constexpr std::array<int, 4> retry_minutes{1, 5, 15, 60};
     std::size_t failures = 0;
     std::mt19937 random{std::random_device{}()};

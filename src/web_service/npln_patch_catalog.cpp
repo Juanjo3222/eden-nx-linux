@@ -16,6 +16,7 @@
 
 #include "common/fs/path_util.h"
 #include "common/logging.h"
+#include "web_service/nextendo_api.h"
 #include "web_service/npln_patch_catalog.h"
 #include "web_service/npln_patch_manifest.h"
 #include "web_service/npln_patch_state.h"
@@ -169,7 +170,11 @@ void DownloadTitleIndex() {
     try {
         auto& state = Cache();
         std::call_once(state.initialized, LoadCache);
-        httplib::Client client("https://nextendo.network");
+        // The Online server has no signed patch catalog yet: keep the verified local copy.
+        if (!NextendoApi::Features::Catalogs) {
+            return;
+        }
+        httplib::Client client(NextendoApi::BaseUrl());
         client.set_connection_timeout(5);
         client.set_read_timeout(5);
         client.set_write_timeout(5);
@@ -236,8 +241,11 @@ void DownloadTitleIndex() {
 }
 
 void Download(std::uint64_t title_id, const std::string& build_id) {
+    if (!NextendoApi::Features::Catalogs) {
+        return;
+    }
     try {
-        httplib::Client client("https://nextendo.network");
+        httplib::Client client(NextendoApi::BaseUrl());
         client.set_connection_timeout(5);
         client.set_read_timeout(5);
         client.set_write_timeout(5);

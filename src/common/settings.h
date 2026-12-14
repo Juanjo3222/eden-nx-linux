@@ -840,15 +840,16 @@ struct Values {
                                            Category::Network};
     SwitchableSetting<bool> airplane_mode{linkage, false, "airplane_mode", Category::Network};
     Setting<bool> enable_nextendo{linkage, false, "enable_nextendo", Category::Network};
-    Setting<std::string> nextendo_server_ip{linkage, "51.178.29.194", "nextendo_server_ip",
+    Setting<std::string> nextendo_server_ip{linkage, "38.7.24.63", "nextendo_server_ip",
                                             Category::Network};
-    Setting<std::string> nextendo_nat_ip{linkage, "164.132.111.120", "nextendo_nat_ip",
+    Setting<std::string> nextendo_nat_ip{linkage, "38.7.24.63", "nextendo_nat_ip",
                                          Category::Network};
     Setting<std::string> nextendo_pid{linkage, "", "nextendo_pid", Category::Network};
-    // Governs the automatic pull-on-boot/push-on-stop cloud save sync only -- the manual
-    // "Download Save" button in the Nextendo Account dialog is an explicit per-click action
-    // and isn't gated by this, since that's already opt-in every time.
-    Setting<bool> nextendo_cloud_sync_enabled{linkage, true, "nextendo_cloud_sync_enabled",
+    // Set once the server/NAT addresses saved by older builds were moved to the current ones.
+    Setting<bool> nextendo_ip_migrated{linkage, false, "nextendo_ip_migrated", Category::Network};
+    // Automatic pull-on-boot/push-on-stop cloud save sync. Off: the Online server has no cloud
+    // saves yet, and the toggle is hidden until it does.
+    Setting<bool> nextendo_cloud_sync_enabled{linkage, false, "nextendo_cloud_sync_enabled",
                                               Category::Network};
 
     // WebService

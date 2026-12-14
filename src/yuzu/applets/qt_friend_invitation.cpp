@@ -71,7 +71,9 @@ void QtFriendInvitation::ShowInvitation(const Core::Frontend::FriendInvitationRe
                                        u64 title_id, Completion completion) const {
     QMetaObject::invokeMethod(const_cast<QtFriendInvitation*>(this),
         [this, request, title_id, completion = std::move(completion)] {
-        if (dialog || !parent || request.mode == 10) {
+        // The Online server has no game invitations yet: answer "cancelled" without a window.
+        if (dialog || !parent || request.mode == 10 ||
+            !WebService::NextendoApi::Features::GameInvitations) {
             completion(ResultUnknown.raw);
             return;
         }
@@ -81,7 +83,7 @@ void QtFriendInvitation::ShowInvitation(const Core::Frontend::FriendInvitationRe
         window->setWindowTitle(tr("Invite Friends"));
         window->resize(460, 420);
         auto* layout = new QVBoxLayout(window);
-        auto* message = new QLabel(tr("Loading your Nextendo friends…"), window);
+        auto* message = new QLabel(tr("Loading your Online friends…"), window);
         message->setWordWrap(true);
         layout->addWidget(message);
         auto* search = new QLineEdit(window);

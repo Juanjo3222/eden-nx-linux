@@ -12,7 +12,24 @@
 #include <vector>
 #include "common/common_types.h"
 
+// Client of the Online account server (platform-api). Every call blocks: run them off the UI
+// thread. Calls for features the server does not offer yet return at once, without any request.
 namespace WebService::NextendoApi {
+
+// What the server offers today. The UI hides what is false, and the matching calls below answer
+// "not available" without touching the network.
+namespace Features {
+inline constexpr bool GameInvitations = false;
+inline constexpr bool Lobbies = false;      // current lobby and recently met players
+inline constexpr bool CloudSaves = false;   // per-title saves and the ACNH island backup
+inline constexpr bool BcatSeeds = false;    // schedule seeds and delivery packages
+inline constexpr bool SharePosts = false;
+inline constexpr bool PlayHistory = false;
+inline constexpr bool Catalogs = false;     // signed game and patch catalogs
+} // namespace Features
+
+// Website pages the emulator links to.
+std::string WebsiteUrl(const std::string& path);
 
 struct GameInvitation {
     std::string id;
@@ -27,7 +44,7 @@ struct GameInvitationList {
     std::string error;
     std::vector<GameInvitation> invitations;
 };
-// Empty error means the server accepted the operation.
+// Not offered by the server yet (Features::GameInvitations).
 std::string SendGameInvitation(u64 title_id, const std::vector<u64>& recipients,
                                std::span<const u8> data, std::span<const u8> description);
 GameInvitationList GetGameInvitations();
@@ -35,60 +52,98 @@ std::string DismissGameInvitation(const std::string& id);
 
 struct LoginResult {
     bool ok = false;
+    bool cancelled = false;  // The user pressed Cancel on the website.
     std::string error;       // Set when ok is false.
     u64 pid = 0;
     std::string username;
     std::string friend_code;
-    std::string token;
+    std::string country;
+    std::string bio;
+    s64 avatar_version = 0;
+    std::string token;       // access_token
 };
 
-// Reason a NEX login was refused, as evaluated by the account server's gates.
+// Whether this account may play online, as the server's gate sees it.
 struct OnlineStatus {
     bool queried = false;    // False when the request itself failed (offline, no token).
     bool allow = false;
-    std::string reason;      // unknown | disabled | unverified | discord_unlinked | elsewhere | suspended
+    std::string reason;      // "" | disabled
     std::string message;     // Human-readable text for the reason.
-    // Online suspension (reason == "suspended"): either a deadline (ISO-8601 or unix seconds,
-    // as the server sent it) or an indefinite suspension.
+    bool email_verified = false;
     std::string suspended_until;
     bool suspended_indefinitely = false;
 };
 
-// The API base url. NEXTENDO_API overrides it; only https or loopback is accepted, because this
-// request carries the account token.
+// The API base url. NEXTENDO_API overrides it; only https on the official host or loopback is
+// accepted, because these requests carry the account token.
 std::string BaseUrl();
 
-// Signs in through the user's browser (OAuth loopback + PKCE), so the emulator never sees the
-// e-mail or password: password login on /api/login is website-only, behind a captcha. `open_url` is
-// handed the authorize URL to open. Blocks until the browser reaches the loopback callback.
+// Signs in through the user's browser (OAuth code + PKCE, loopback redirect), so the emulator
+// never sees the password. `open_url` is handed the connect URL to open. Blocks until the browser
+// reaches the loopback callback (5 minutes at most).
 LoginResult SignInWithBrowser(const std::function<void(const std::string&)>& open_url);
+
+// Reports the player offline and ends this emulator's session on the server (best effort,
+// short timeouts). The caller forgets the token.
+void RevokeSession(const std::string& token);
 
 // Uses the stored account token. Answers only about the caller's own account.
 OnlineStatus GetOnlineStatus();
 
-struct HistoryEntry {
-    std::string title_id; // 16 uppercase hex digits
-    std::string name;     // may be empty; the server keeps the name it already has
-    u64 seconds = 0;
-    std::string last_played;  // RFC3339 UTC
-    std::string icon_base64;  // may be empty
+struct Me {
+    bool ok = false;
+    bool signed_out = false; // the server rejected the token; the session was cleared
+    std::string error;
+    u64 pid = 0;
+    std::string username;
+    std::string friend_code;
+    std::string country;
+    std::string bio;
+    bool email_verified = false;
+    bool verified = false;
+    s64 avatar_version = 0;
+    std::string created_at;
+    bool appear_offline = false;
+    int pending_requests = 0;
+    int notifications = 0;
 };
 
-// Pushes play time for the account's history. The server merges, so sending only what changed is
-// enough. Best-effort: a failure is logged and dropped.
+// GET /api/me with the stored token.
+Me GetMe();
+
+struct HistoryEntry {
+    std::string title_id; // 16 uppercase hex digits
+    std::string name;
+    u64 seconds = 0;
+    std::string last_played;  // RFC3339 UTC
+    std::string icon_base64;
+};
+
+// Not offered by the server yet (Features::PlayHistory): returns at once.
 void SyncHistory(const std::vector<HistoryEntry>& entries);
 
 struct Friend {
     u64 pid = 0;
-    std::string name;        // console nickname if set, else account username
+    std::string name;        // account username
     std::string friend_code;
+    std::string country;
+    std::string bio;
+    bool verified = false;
+    bool favorite = false;
+    s64 avatar_version = 0;
+    std::string last_seen;   // RFC3339; empty when unknown or hidden
     s32 presence_status = 0; // 0 offline, 1 online, 2 in a game
-    std::string app_field;   // opaque per-title presence blob
-    std::string app_id;      // running title id, 16 hex digits; empty when nothing is running
-    std::string app_name;    // display name the playing client already resolved; may be empty
-    std::string image_base64; // profile picture, base64 JPEG; empty if none set
-    std::string account_hex;  // BAAS account id, 16 hex digits; empty if the server omits it
-    bool is_console = false;  // true when the friend plays on hardware ("plateforme":"switch")
+    std::string where;       // "web" | "app" | "private" when online outside a shared game
+    std::string app_id;      // title id of the game being played, 16 hex digits; else empty
+    std::string app_name;    // the game's name as the playing emulator reported it
+    std::string detail;
+    std::string since;       // RFC3339, when the current game started
+    std::string image_base64; // profile picture (base64 JPEG) from the avatar cache; may be empty
+
+    // Fields of the old network's presence, kept for the guest friend service. Always empty.
+    std::string app_field;
+    std::string account_hex;
+    bool is_console = false;
 };
 
 struct FriendList {
@@ -96,110 +151,116 @@ struct FriendList {
     std::string error;
     std::vector<Friend> friends;
     std::vector<Friend> requests; // incoming, awaiting accept/decline
+    std::vector<Friend> sent;     // outgoing, waiting for the other player
 };
 
-FriendList GetFriends();
+// Friends, incoming and sent requests. Fills image_base64 from the avatar cache (fetching what is
+// missing or outdated), so the first call after a change may take a little longer.
+FriendList GetFriends(bool with_avatars = true);
 
 // All return an empty string on success, else a message fit to show the user.
 std::string AddFriendByCode(const std::string& friend_code);
+std::string AddFriendByUsername(const std::string& username);
+std::string AddFriendByPid(u64 pid);
 std::string AcceptFriend(u64 pid);
 std::string DeclineFriend(u64 pid);
 std::string RemoveFriend(u64 pid);
 
-// Pushes the console nickname so friends and games see the account's name, not "Player".
+// A player card from /api/users/lookup, for the "Add friend" preview.
+struct PlayerCard {
+    bool ok = false;
+    std::string error;
+    u64 pid = 0;
+    std::string username;
+    std::string friend_code;
+    std::string country;
+    std::string bio;
+    bool verified = false;
+    s64 avatar_version = 0;
+    std::string created_at;
+    std::string relation; // self | friend | sent | received | blocked | none
+    bool accepts = true;  // takes friend requests from the viewer
+    int friends_count = 0;
+};
+
+// q is "@name", a username, a friend code (SW-1234-5678-9012) or a PID.
+PlayerCard LookupPlayer(const std::string& query);
+
+// The server has no console nickname: kept for callers, does nothing.
 void PushProfileName(const std::string& name);
 
-// A player as seen in the current lobby or in the recent-encounters list. The server never
-// includes an IP address in either. avatar_url identifies whether the player has a picture;
-// fetch the bytes with GetAvatarByPid, which reconstructs the request path from pid rather than
-// trusting this field as a request target.
+// A player as seen in the current lobby or in the recent-encounters list (old network only).
 struct LobbyPlayer {
     u64 pid = 0;
     std::string name;
-    bool known = false; // false when pid isn't a known Nextendo account (can't add/report)
+    bool known = false;
     std::string avatar_url;
     std::string friend_code;
     bool host = false;
     bool is_me = false;
     std::string title_id;
-    std::string seen_at; // RFC3339 UTC; empty when not applicable (current lobby members)
+    std::string seen_at;
 };
 
 struct Lobby {
     bool in_lobby = false;
     std::string title_id;
     std::string type;
-    std::string state;      // raw label from the game server; not for display
-    std::string state_code; // "searching" | "matched" | "" if the game server didn't classify
+    std::string state;
+    std::string state_code;
     u64 id = 0;
     int count = 0;
     int max = 0;
     std::vector<LobbyPlayer> players;
 };
 
-// The lobby the account is in right now, and who else is in it.
+// Not offered by the server yet (Features::Lobbies): empty at once.
 Lobby GetMyLobby();
-
-// The last players encountered online, most recent first.
 std::vector<LobbyPlayer> GetRecentPlayers();
 
-// Downloads a player's avatar (base64 JPEG). Public, unauthenticated endpoint; the account token
-// is never attached. Empty on failure or if the player has no avatar set.
-std::string GetAvatarByPid(u64 pid);
+// A player's profile picture (JPEG bytes), from GET /api/avatar?pid=&v=. Public: the account
+// token is never attached. Cached in memory per pid and avatar version. avatar_version 0 means
+// the player has no picture (no request); a negative version means "unknown, whatever is current"
+// (refetched after a few minutes). Empty when the player has none.
+std::vector<u8> GetAvatar(u64 pid, s64 avatar_version);
+// Same, as base64 (what older callers expect).
+std::string GetAvatarByPid(u64 pid, s64 avatar_version = -1);
+// The picture cached for pid if any version of it is in memory; no request.
+std::optional<std::vector<u8>> CachedAvatar(u64 pid);
 
-// Public display name of any player; empty on failure. Unauthenticated, like GetAvatarByPid.
+// Public display name of any player; empty on failure.
 std::string GetNameByPid(u64 pid);
 
-// Reports a player. The server refuses if the account never actually shared a lobby with pid.
-// Returns an empty string on success, else an error code ("not_encountered", "quota", or a
-// message fit to show the user).
+// Reports a player (POST /api/reports). Returns an empty string on success.
 std::string ReportPlayer(u64 pid, const std::string& reason, const std::string& comment);
 
-// Publishes this player's presence so friends see them online and, for titles that use it,
-// joinable. app_id is the running title id; empty when nothing is running. app_name is the
-// display name already resolved locally (e.g. from NACP) so a friend can show it even without
-// that title in their own library; empty when nothing is running or the name couldn't be resolved.
-void PushPresence(s32 status, const std::string& app_field, const std::string& app_id,
-                  const std::string& app_name);
+// Tells the server what this player is doing: 0 offline (sign out / exit), 1 emulator open,
+// 2 playing title_id (16 hex digits) named game. Reports expire after 2 minutes: refresh about
+// every 60 s. Best effort.
+void PushPresence(s32 status, const std::string& title_id, const std::string& game);
 
-// Downloads the BCAT schedule seed (a zip of vsdata/coopdata/fesdata) for titles that need one
-// locally to go online (Splatoon 2). title_id_hex is 16 uppercase hex digits. Empty on failure.
-//
-// Always fetches the full zip rather than relying on a conditional GET (If-Modified-Since):
-// this endpoint's Last-Modified handling isn't reliable enough to trust as the sole freshness
-// signal (Ryujinx-Nextendo hits the same server and has the same finding), so the caller should
-// hash the returned bytes with HashBcatSeedHex and compare against what's locally installed.
+// Not offered by the server yet (Features::BcatSeeds): empty at once.
 std::vector<u8> DownloadBcatSeed(const std::string& title_id_hex);
 
-// Lowercase hex SHA-256 of the given bytes, for comparing a freshly downloaded BCAT seed zip
-// against the hash of what's currently installed locally.
+// Lowercase hex SHA-256 of the given bytes.
 std::string HashBcatSeedHex(const std::vector<u8>& data);
 
-// Public, unauthenticated. Maps lowercase-hex title id -> currently connected player count.
+// Public. Maps lowercase-hex title id -> players currently in that game.
 std::map<std::string, int> GetOnlineCounts();
 
-// Public, unauthenticated. Total players in Nazi Zombies Portable's own nextendo-nzp server.
+// Not served by this network: 0.
 int GetNzpOnlineCount();
 
-// Downloads this title's cloud save. title_id_hex is 16 hex digits. nullopt when there is no
-// cloud save stored yet, the account can't use cloud saves (guest), or the request failed.
+// Not offered by the server yet (Features::CloudSaves): nullopt / an error at once.
 std::optional<std::vector<u8>> PullSave(const std::string& title_id_hex);
-
-// Uploads this title's save. The server rejects a drastically smaller upload against an existing
-// larger save rather than clobbering it (kept=true in that case, still reported as success here).
-// Returns an error message fit to show the user, or empty on success.
 std::string PushSave(const std::string& title_id_hex, std::span<const u8> data);
 
-// Share applet post (e.g. a Splatoon 2 plaza post): POST /api/share/<title_id_hex> with the PNG
-// as the raw body (Content-Type: image/png), the account's Bearer token, and the posting
-// profile's UUID in X-Nextendo-Share-User. Returns an empty string on any 2xx.
+// Not offered by the server yet (Features::SharePosts): an error at once.
 std::string PushSharePost(const std::string& title_id_hex, std::span<const u8> png,
                           const std::string& user_id_hex);
 
-// [Nextendo] Island of Animal Crossing: New Horizons, backed up by the game through olsc:u
-// (Service::OLSC::NextendoIsland). Raw request on /api/save/<title><suffix> with the account token,
-// on its own connection (an 11 MB island must not hold the shared client nor its 15 s timeout).
-// status = 0 when the server could not be reached; save_rev = the X-Save-Rev header.
+// Island backup of Animal Crossing: New Horizons. Not offered by the server yet
+// (Features::CloudSaves): status 0 at once, as if the server were unreachable.
 struct IslandResponse {
     int status = 0;
     std::string body;
@@ -213,47 +274,42 @@ IslandResponse IslandRequest(const std::string& method, const std::string& title
 struct Profile {
     bool ok = false;
     std::string error;
-    std::string name;         // acct.Username, the authoritative account nickname
+    std::string name;         // account username
     std::string image_base64; // own profile picture, base64 JPEG; empty if none set
-
-    // The rest of the server's Profile blob. The server replaces this blob wholesale on every
-    // push (no per-field merge), so any push that changes one of these must resend the others
-    // to avoid silently wiping them.
-    std::string console_nickname; // profile.name, the console nickname; may be empty
-    std::string mii_base64;       // profile.mii; may be empty
-    std::string avatar_id;        // profile.avatar, a gallery icon id; may be empty
-    std::string color_hex;        // profile.color; may be empty
+    s64 avatar_version = 0;
+    std::string bio;
 };
 
 // Uses the stored account token. Own profile only.
 Profile GetProfile();
 
-// The account's country on the Nextendo site (/api/me, account.country), the same field the
-// account server serves real consoles in their Nintendo Account profile. Uses the stored account
-// token with short timeouts, and never signs the session out. nullopt when the request failed;
-// an empty string when the account has no country.
+// The account's country (/api/me, account.country), with short timeouts; never signs the session
+// out. nullopt when the request failed; an empty string when the account has no country.
 std::optional<std::string> GetAccountCountry();
 
-// The account's NSA on a real Switch (/api/me, "nsa": its baasUserID, 16 hex digits), the id its
-// Switch and emulator friends know it by, as text. nullopt when the request failed or the site does not
-// serve it yet (older nextendo-account).
+// Not served by this network: nullopt at once.
 std::optional<std::string> GetAccountNsa();
 
-// Uploads a new profile picture (base64 JPEG), preserving the rest of the profile blob (the
-// server replaces it wholesale, so this fetches the current profile first and resends it with
-// just the image changed). Returns an error message, or empty on success.
+// Uploads a new profile picture: raw image bytes (JPEG/PNG/WebP/GIF, 4 MB at most; the server
+// crops it to a square). On success returns empty and sets *avatar_version when given.
+std::string UploadProfilePicture(std::span<const u8> image, s64* avatar_version = nullptr);
+// Same with a base64 image, for older callers.
 std::string PushProfilePicture(const std::string& image_base64);
+std::string RemoveProfilePicture();
 
 // Renames the account (3-16 chars: letters, digits, '_' or '-'). Returns an error message, or
 // empty on success.
 std::string SetUsername(const std::string& username);
 
+// Sets the profile bio (160 characters, 3 lines at most). Returns an error message, or empty.
+std::string SetBio(const std::string& bio);
+
 struct HistoryItem {
-    std::string title_id;     // 16 hex digits
+    std::string title_id;
     std::string name;
-    std::string icon_base64;  // may be empty
+    std::string icon_base64;
     u64 seconds = 0;
-    std::string last_played;  // RFC3339 UTC, may be empty if never recorded
+    std::string last_played;
 };
 
 struct HistoryList {
@@ -262,9 +318,10 @@ struct HistoryList {
     std::vector<HistoryItem> entries;
 };
 
+// Not offered by the server yet (Features::PlayHistory).
 HistoryList GetHistory();
 
-// Round-trip time to the backend's /api/health in milliseconds, or nullopt on failure.
+// Round-trip time to the server's /api/health in milliseconds, or nullopt on failure.
 std::optional<int> PingBackend();
 
 // Real UTC time minus this PC's UTC clock, in seconds, read from the server's HTTP Date header

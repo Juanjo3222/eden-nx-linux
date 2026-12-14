@@ -4,118 +4,153 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include <string>
-#include <unordered_map>
-#include <unordered_set>
 #include <QDialog>
+#include <QPixmap>
 #include <QTimer>
 
 #include "common/common_types.h"
+#include "web_service/nextendo_api.h"
 
 class QCheckBox;
-class QComboBox;
+class QFrame;
 class QLabel;
 class QLineEdit;
 class QListWidget;
 class QListWidgetItem;
+class QPlainTextEdit;
 class QPushButton;
-class QTabWidget;
+class QStackedWidget;
+class QToolButton;
 class NextendoController;
 
 namespace Core {
 class System;
 }
 
-// Nextendo account page. Plain widgets, same functions as Citron's NextendoAccountDialog:
-// profile (name/avatar), friends (add by code, accept/decline/cancel requests, remove, report),
-// game invitations, players met online, recently played (Quick Start) and cloud saves.
+// The "Online" window: a welcome panel while signed out, else the account header (picture, name,
+// friend code, status) above four pages: Friends, Requests, Add friend and Profile. Modeless; all
+// network calls run on worker threads and land back here through queued calls.
 class NextendoAccountDialog : public QDialog {
     Q_OBJECT
 
 public:
-    static constexpr int kHomePage = 0;
-    static constexpr int kFriendsPage = 1;
-    static constexpr int kPlayersPage = 2;
-    static constexpr int kHistoryPage = 3;
-    static constexpr int kCloudSavesPage = 4;
+    static constexpr int kHomePage = 0; // Friends
+    static constexpr int kFriendsPage = 0;
+    static constexpr int kRequestsPage = 1;
+    static constexpr int kAddFriendPage = 2;
+    static constexpr int kProfilePage = 3;
 
     explicit NextendoAccountDialog(NextendoController* controller, Core::System& system,
                                    QWidget* parent = nullptr, int initial_page = kHomePage);
     ~NextendoAccountDialog() override;
 
+    void ShowPage(int page);
+
+protected:
+    void changeEvent(QEvent* event) override;
+
 private:
-    QWidget* BuildHomePage();
+    QWidget* BuildWelcome();
+    QWidget* BuildSignedIn();
+    QWidget* BuildHeader();
     QWidget* BuildFriendsPage();
-    QWidget* BuildPlayersPage();
-    QWidget* BuildHistoryPage();
-    QWidget* BuildCloudSavesPage();
+    QWidget* BuildRequestsPage();
+    QWidget* BuildAddFriendPage();
+    QWidget* BuildProfilePage();
+    void ApplyStyle();
 
-    void RefreshFriends();
-    void RefreshInvites();
-    void RefreshHistory();
-    void RefreshPlayers();
-    void RefreshCloudSaveTab();
-    void ProbeCloudSaveAvailability(u64 title_id);
-    void RefreshProfile();
-    void RefreshPing();
+    void OnLinkStateChanged();
+    void UpdateHeader();
+    void UpdateFriends();
+    void UpdateRequests();
+    void UpdateSidebar();
+    void ApplyFriendFilter();
+    void ShowFriendMenu(const QPoint& pos);
+    void ShowMessage(const QString& text, bool error = false);
 
-    void RunAsync(std::function<std::string()> task, std::function<void()> on_success = nullptr);
-    bool Confirm(const QString& title, const QString& message);
+    void LookupPlayer();
+    void ShowPreview(const WebService::NextendoApi::PlayerCard& card);
+    void SendRequestToPreview();
 
-    void OnAdd();
-    void OnAcceptRequest();
-    void OnDeclineRequest();
-    void OnCancelOutgoing();
-    void OnRemoveFriend();
-    void OnAcceptInvite();
-    void OnDeclineInvite();
-    void OnAddPlayer(QListWidget* view);
-    void OnReport(QListWidget* view);
-    void OpenReportDialog(u64 pid, const QString& name);
-    void OnQuickStart();
-    void OnChangeAvatar();
-    void OnEditUsername();
-    void ApplyFriendFilter(const QString& text);
+    void ChoosePicture();
+    void RemovePicture();
+    void SaveUsername();
+    void SaveBio();
+    void UpdateBioCounter();
+    void LoadProfileFields();
+
+    // Runs task on a worker thread; done(error) runs on the UI thread if the window still exists.
+    void RunAsync(std::function<std::string()> task,
+                  std::function<void(const QString& error)> done);
+    QPixmap AvatarFor(const WebService::NextendoApi::Friend& person, int size);
+    void OpenProfileOnWebsite(const QString& username);
+    void OpenWebsite(const QString& path);
 
     NextendoController* controller;
     Core::System& system;
 
-    QTabWidget* tabs = nullptr;
-    QLabel* status = nullptr;
+    QStackedWidget* root = nullptr;
 
-    // Home
-    QLabel* avatar_label = nullptr;
-    QLabel* name_label = nullptr;
-    QLabel* code_label = nullptr;
-    QLabel* online_label = nullptr;
-    QLabel* ping_label = nullptr;
-    QCheckBox* notifications_checkbox = nullptr;
+    // Welcome (signed out)
+    QPushButton* sign_in_button = nullptr;
+    QLabel* welcome_hint = nullptr;
+    QLineEdit* welcome_link = nullptr;
+
+    // Header
+    QLabel* header_avatar = nullptr;
+    QLabel* header_name = nullptr;
+    QLabel* header_code = nullptr;
+    QLabel* header_status = nullptr;
+
+    // Navigation
+    QListWidget* sidebar = nullptr;
+    QStackedWidget* pages = nullptr;
+    QLabel* message_label = nullptr;
+    QTimer message_timer;
 
     // Friends
     QLineEdit* friend_search = nullptr;
+    QToolButton* online_only = nullptr;
     QListWidget* friends_list = nullptr;
-    QListWidget* requests_list = nullptr;
-    QListWidget* outgoing_list = nullptr;
-    QListWidget* invites_list = nullptr;
-    QLineEdit* friend_code_input = nullptr;
-    QPushButton* add_button = nullptr;
+    QLabel* friends_empty = nullptr;
 
-    // Players
-    QLabel* lobby_state_label = nullptr;
-    QListWidget* lobby_list = nullptr;
-    QListWidget* recent_players_list = nullptr;
-    std::unordered_set<u64> known_player_pids;
+    // Requests
+    QListWidget* incoming_list = nullptr;
+    QListWidget* sent_list = nullptr;
+    QLabel* incoming_empty = nullptr;
+    QLabel* sent_title = nullptr;
 
-    // History
-    QListWidget* history_list = nullptr;
+    // Add friend
+    QLineEdit* lookup_input = nullptr;
+    QPushButton* lookup_button = nullptr;
+    QFrame* preview_card = nullptr;
+    QLabel* preview_avatar = nullptr;
+    QLabel* preview_name = nullptr;
+    QLabel* preview_code = nullptr;
+    QLabel* preview_bio = nullptr;
+    QPushButton* preview_action = nullptr;
+    WebService::NextendoApi::PlayerCard preview;
 
-    // Cloud saves
-    QLabel* cloud_save_status = nullptr;
-    QComboBox* cloud_save_picker = nullptr;
-    QPushButton* cloud_save_download_button = nullptr;
-    QCheckBox* cloud_save_auto_sync_checkbox = nullptr;
-    std::unordered_map<u64, bool> cloud_save_has_data;
-    std::unordered_set<u64> cloud_save_probing;
+    // Profile
+    QLabel* profile_avatar = nullptr;
+    QPushButton* remove_picture_button = nullptr;
+    QLineEdit* username_edit = nullptr;
+    QPushButton* username_save = nullptr;
+    QPlainTextEdit* bio_edit = nullptr;
+    QLabel* bio_counter = nullptr;
+    QPushButton* bio_save = nullptr;
+    QCheckBox* notifications_checkbox = nullptr;
+
+    // Decoded pictures of friends and requests (the controller's poll fetches the bytes off the
+    // UI thread, per avatar version), keyed by pid.
+    struct DecodedAvatar {
+        s64 version = -1;
+        QPixmap picture;
+    };
+    std::map<u64, DecodedAvatar> avatars;
 
     QTimer refresh_timer;
+    bool busy_lookup = false;
 };

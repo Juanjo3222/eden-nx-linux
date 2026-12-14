@@ -66,6 +66,7 @@ class NextendoToast;
 class NextendoUpdater;
 class QDialog;
 class QMenu;
+class QToolButton;
 
 class QtAmiiboSettingsDialog;
 class QtControllerSelectorDialog;
@@ -621,6 +622,7 @@ private:
     void NextendoInitialize();
     void NextendoConnectMenu();
     void NextendoOpenAccountPage(int page);
+    void NextendoUpdateAccountButton();
     QString NextendoGamePath(u64 title_id) const;
     void NextendoPrepareOnlinePatches(const QString& filename,
                                       const Service::AM::FrontendAppletParameters& params);
@@ -651,7 +653,9 @@ private:
     QAction* nextendo_action_cloud_sync = nullptr;
     QAction* nextendo_action_notifications = nullptr;
     QTimer nextendo_presence_timer;
-    std::string nextendo_last_pushed_app_id;
+    QToolButton* nextendo_account_button = nullptr;
+    std::string nextendo_last_presence_key;
+    qint64 nextendo_last_presence_ms = 0;
     // Title being booted/run (set before LoadROM), and the program id play time is counted for.
     u64 nextendo_title_id = 0;
     u64 nextendo_playtime_program_id = 0;

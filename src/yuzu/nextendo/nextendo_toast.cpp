@@ -21,11 +21,18 @@ constexpr int InviteTimeoutMs = 30000;
 NextendoToast::NextendoToast(QWidget* parent) : QFrame(parent) {
     setObjectName(QStringLiteral("NextendoToast"));
     setFrameShape(QFrame::StyledPanel);
-    setAutoFillBackground(true);
-    setStyleSheet(QStringLiteral("#NextendoToast { background: #202225; border: 1px solid #5865f2;"
-                                 " border-radius: 6px; } QLabel { color: white; }"));
+    setAttribute(Qt::WA_StyledBackground);
+    // Palette colors, so the card follows the light or dark theme of the app.
+    setStyleSheet(QStringLiteral("#NextendoToast { background: palette(base);"
+                                 " border: 1px solid palette(mid); border-radius: 10px; }"
+                                 " #NextendoToast QLabel { color: palette(text);"
+                                 " background: transparent; }"));
     setFixedWidth(ToastWidth);
     setCursor(Qt::PointingHandCursor);
+
+    avatar_label = new QLabel(this);
+    avatar_label->setFixedSize(40, 40);
+    avatar_label->hide();
 
     title_label = new QLabel(this);
     QFont bold = title_label->font();
@@ -42,11 +49,17 @@ NextendoToast::NextendoToast(QWidget* parent) : QFrame(parent) {
     buttons->addWidget(decline_button);
     buttons->addWidget(accept_button);
 
-    auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(10, 8, 10, 8);
-    layout->addWidget(title_label);
-    layout->addWidget(detail_label);
-    layout->addLayout(buttons);
+    auto* text = new QVBoxLayout;
+    text->setSpacing(2);
+    text->addWidget(title_label);
+    text->addWidget(detail_label);
+    text->addLayout(buttons);
+
+    auto* layout = new QHBoxLayout(this);
+    layout->setContentsMargins(12, 10, 12, 10);
+    layout->setSpacing(10);
+    layout->addWidget(avatar_label, 0, Qt::AlignTop);
+    layout->addLayout(text, 1);
 
     connect(accept_button, &QPushButton::clicked, this, [this] {
         const QString id = current.invite_id;
@@ -68,18 +81,19 @@ NextendoToast::NextendoToast(QWidget* parent) : QFrame(parent) {
 
 NextendoToast::~NextendoToast() = default;
 
-void NextendoToast::Show(const QString& title, const QString& detail, Kind kind) {
+void NextendoToast::Show(const QString& title, const QString& detail, Kind kind,
+                         const QPixmap& avatar) {
     // Status messages (sign-in result, cloud save...) are always shown.
     if (kind != Kind::Info && !UISettings::values.nextendo_notifications_enabled.GetValue()) {
         return;
     }
-    Enqueue({title, detail, kind, {}});
+    Enqueue({title, detail, kind, {}, avatar});
 }
 
 void NextendoToast::ShowInvite(const QString& sender, const QString& detail,
                                const QString& invite_id) {
     // Invites are actionable, so they are shown even with notifications turned off.
-    Enqueue({sender, detail, Kind::GameInvite, invite_id});
+    Enqueue({sender, detail, Kind::GameInvite, invite_id, {}});
 }
 
 void NextendoToast::Enqueue(Entry entry) {
@@ -99,6 +113,8 @@ void NextendoToast::ShowNext() {
     queue.pop_front();
     showing = true;
 
+    avatar_label->setPixmap(current.avatar);
+    avatar_label->setVisible(!current.avatar.isNull());
     title_label->setText(current.title);
     detail_label->setText(current.detail);
     detail_label->setVisible(!current.detail.isEmpty());

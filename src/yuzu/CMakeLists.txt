@@ -270,6 +270,8 @@ add_executable(yuzu
     nextendo/nextendo_splatoon3_bcat.h
     nextendo/nextendo_toast.cpp
     nextendo/nextendo_toast.h
+    nextendo/nextendo_ui.cpp
+    nextendo/nextendo_ui.h
     nextendo/nextendo_zip.cpp
     nextendo/nextendo_zip.h
 

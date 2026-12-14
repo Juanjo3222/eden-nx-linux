@@ -48,26 +48,31 @@ NextendoController::NextendoController(Core::System& system_, QObject* parent)
 #ifdef ENABLE_WEB_SERVICE
     WebService::NplnPatchCatalog::StartTitleIndexCheck();
     WebService::GameCatalog::Start();
-    Common::NextendoFriends::SetNameResolver(&WebService::NextendoApi::GetNameByPid);
+    Common::NextendoFriends::SetNameResolver(
+        [](u64 pid) { return WebService::NextendoApi::GetNameByPid(pid); });
 #endif
-    friend_poll_timer.setInterval(20000);
+    friend_poll_timer.setInterval(30000);
     connect(&friend_poll_timer, &QTimer::timeout, this, &NextendoController::PollFriends);
     friend_poll_timer.start();
 
-    PollFriends();
+    // The account is re-read every minute so a name or picture changed on the website shows up
+    // here (and in the profile the games read) without signing in again.
+    account_timer.setInterval(60000);
+    connect(&account_timer, &QTimer::timeout, this, &NextendoController::RefreshAccount);
+    account_timer.start();
 
-    // Covers the "already linked, emulator just relaunched" case.
-    if (Common::NextendoAccount::IsLinked()) {
-        ApplyProfileName(Common::NextendoAccount::GetUsername());
-        SyncProfileAvatar();
+    was_linked = Common::NextendoAccount::IsLinked();
+    if (was_linked) {
+        // Covers the "already linked, emulator just relaunched" case. A token the server no
+        // longer accepts (including one from the old network) signs the user out on the first
+        // answer, through HandleSessionLost.
+        account.pid = Common::NextendoAccount::GetPid();
+        account.username = Common::NextendoAccount::GetUsername();
+        account.friend_code = Common::NextendoAccount::GetFriendCode();
+        ApplyProfileName(account.username);
     }
-
-    // The name saved at sign-in is only a cache: re-read it now, then every 5 minutes, so the
-    // profile the games read (nn::account::GetNickname) follows the account pseudo.
-    SyncProfileName();
-    profile_name_timer.setInterval(5 * 60 * 1000);
-    connect(&profile_name_timer, &QTimer::timeout, this, &NextendoController::SyncProfileName);
-    profile_name_timer.start();
+    RefreshAccount();
+    PollFriends();
 }
 
 NextendoController::~NextendoController() = default;
@@ -144,32 +149,41 @@ std::string NextendoController::GetLocalAppId() const {
     return fmt::format("{:016X}", system.GetApplicationProcessProgramID());
 }
 
+int NextendoController::PendingRequests() const {
+    return friends.ok ? static_cast<int>(friends.requests.size()) : account.pending_requests;
+}
+
 void NextendoController::SignIn() {
 #ifdef ENABLE_WEB_SERVICE
+    if (signing_in) {
+        emit StatusChanged(tr("Finish signing in in your browser, then come back here."));
+        return;
+    }
+    signing_in = true;
     emit StatusChanged(tr("Finish signing in in your browser, then come back here."));
 
     QPointer<NextendoController> self(this);
-    std::thread{[this, self] {
-        const auto open_url = [this, self](const std::string& url) {
+    std::thread{[self] {
+        const auto open_url = [self](const std::string& url) {
             if (!self) {
                 return;
             }
             QMetaObject::invokeMethod(
-                this,
-                [this, url] {
+                self.data(),
+                [self, url] {
+                    if (!self) {
+                        return;
+                    }
 #ifdef __linux__
                     // xdg-desktop-portal can report success without a browser ever appearing.
                     qint64 pid = -1;
                     const bool ok = QProcess::startDetached(
                         QStringLiteral("xdg-open"), {QString::fromStdString(url)}, QString(), &pid);
-                    LOG_INFO(Frontend, "NextendoController::SignIn: xdg-open -> ok={} pid={}", ok,
-                             pid);
 #else
                     const bool ok = QDesktopServices::openUrl(QUrl(QString::fromStdString(url)));
-                    LOG_INFO(Frontend,
-                             "NextendoController::SignIn: QDesktopServices::openUrl -> {}", ok);
 #endif
-                    emit SignInUrlReady(QString::fromStdString(url));
+                    LOG_INFO(Frontend, "[Online] Opened the connect page in the browser: {}", ok);
+                    emit self->SignInUrlReady(QString::fromStdString(url));
                 },
                 Qt::QueuedConnection);
         };
@@ -180,28 +194,41 @@ void NextendoController::SignIn() {
             return;
         }
         QMetaObject::invokeMethod(
-            this,
-            [this, self, result = std::move(login_result)] {
+            self.data(),
+            [self, result = std::move(login_result)] {
                 if (!self) {
                     return;
                 }
+                NextendoController& c = *self;
+                c.signing_in = false;
                 if (!result.ok) {
-                    emit StatusChanged(QString::fromStdString(result.error));
-                    emit SignInFinished();
+                    emit c.SignInFinished();
+                    emit c.StatusChanged(result.cancelled ? tr("Sign-in cancelled.")
+                                                          : QString::fromStdString(result.error));
                     return;
                 }
 
                 Common::NextendoAccount::Save(result.pid, result.username, result.friend_code,
                                               result.token);
-                ApplyProfileName(result.username);
-                SyncProfileAvatar();
+                c.was_linked = true;
+                c.ResetState();
+                c.account.ok = true;
+                c.account.pid = result.pid;
+                c.account.username = result.username;
+                c.account.friend_code = result.friend_code;
+                c.account.country = result.country;
+                c.account.bio = result.bio;
+                c.account.avatar_version = result.avatar_version;
+                c.ApplyProfileName(result.username);
+                c.LoadOwnAvatar(result.pid, result.avatar_version);
                 Common::NextendoFriends::SetLocalStatus(Common::NextendoFriends::PresenceOnline);
-                first_poll = true;
-                emit AccountLinked();
-                emit SignInFinished();
-                emit StatusChanged(tr("Signed in to Nextendo Network as %1.")
-                                       .arg(QString::fromStdString(result.username)));
-                RefreshFriendCache();
+                emit c.AccountLinked();
+                emit c.AccountUpdated();
+                emit c.SignInFinished();
+                emit c.StatusChanged(
+                    tr("Signed in as %1.").arg(QString::fromStdString(result.username)));
+                c.RefreshAccount();
+                c.PollFriends();
             },
             Qt::QueuedConnection);
     }}.detach();
@@ -210,14 +237,43 @@ void NextendoController::SignIn() {
 #endif
 }
 
-void NextendoController::SignOut() {
-    Common::NextendoAccount::Clear();
+void NextendoController::ResetState() {
     Common::NextendoFriends::Set({});
     last_known_status.clear();
     offline_streak.clear();
     last_known_requests.clear();
+    first_poll = true;
+    account = {};
+    friends = {};
+    own_avatar = {};
+    own_avatar_version = -1;
+}
+
+void NextendoController::SignOut() {
+#ifdef ENABLE_WEB_SERVICE
+    // Tell the server (offline + end this app session) without making the user wait for it.
+    const std::string token = Common::NextendoAccount::GetToken();
+    std::thread{[token] { WebService::NextendoApi::RevokeSession(token); }}.detach();
+#endif
+    Common::NextendoAccount::Clear();
+    was_linked = false;
+    ResetState();
     emit AccountUnlinked();
-    emit StatusChanged(tr("Signed out of Nextendo Network."));
+    emit AccountUpdated();
+    emit FriendsUpdated();
+    emit StatusChanged(tr("Signed out of your Online account."));
+}
+
+void NextendoController::HandleSessionLost() {
+    if (!was_linked || Common::NextendoAccount::IsLinked()) {
+        return;
+    }
+    was_linked = false;
+    ResetState();
+    emit AccountUnlinked();
+    emit AccountUpdated();
+    emit FriendsUpdated();
+    emit StatusChanged(tr("Your Online session ended. Sign in again to see your friends."));
 }
 
 void NextendoController::ManualSaveDownload(u64 title_id) {
@@ -232,7 +288,8 @@ void NextendoController::ManualSaveDownload(u64 title_id) {
                               "screen and open the island backup settings."));
         return;
     }
-    if (!Nextendo::CompatibleTitles::Table().count(title_id)) {
+    if (!WebService::NextendoApi::Features::CloudSaves ||
+        !Nextendo::CompatibleTitles::Table().count(title_id)) {
         emit StatusChanged(tr("This game doesn't support cloud saves."));
         return;
     }
@@ -295,70 +352,94 @@ void NextendoController::ApplyProfileName(const std::string& name) {
     LOG_INFO(Frontend, "[Nextendo] Renamed the active profile to the account nickname");
 }
 
-void NextendoController::SyncProfileName() {
+void NextendoController::RefreshAccount() {
 #ifdef ENABLE_WEB_SERVICE
     if (!Common::NextendoAccount::IsLinked()) {
         return;
     }
-    const u64 pid = Common::NextendoAccount::GetPid();
-    std::thread{[this, pid, guard = QPointer<NextendoController>(this)] {
-        const std::string name = WebService::NextendoApi::GetNameByPid(pid);
-        if (name.empty() || !guard) {
-            return; // out of reach: keep the profile as it is
-        }
-        QMetaObject::invokeMethod(
-            this,
-            [this, guard, pid, name] {
-                if (!guard || !Common::NextendoAccount::IsLinked() ||
-                    Common::NextendoAccount::GetPid() != pid) {
-                    return; // signed out or switched account while the request was in flight
-                }
-                if (name != Common::NextendoAccount::GetUsername()) {
-                    Common::NextendoAccount::Save(pid, name,
-                                                  Common::NextendoAccount::GetFriendCode(),
-                                                  Common::NextendoAccount::GetToken());
-                    LOG_INFO(Frontend, "[Nextendo] Account pseudo changed on the server");
-                }
-                ApplyProfileName(name);
-            },
-            Qt::QueuedConnection);
-    }}.detach();
-#endif
-}
-
-void NextendoController::SyncProfileAvatar() {
-#ifdef ENABLE_WEB_SERVICE
-    if (!Common::NextendoAccount::IsLinked()) {
-        return;
-    }
-    auto& profile_manager = system.GetProfileManager();
-    const auto uuid = profile_manager.GetLastOpenedUser();
-    if (uuid.IsInvalid()) {
-        return;
-    }
-    const u64 pid = Common::NextendoAccount::GetPid();
-    std::thread{[this, uuid, pid, guard = QPointer<NextendoController>(this)] {
-        const std::string b64 = WebService::NextendoApi::GetAvatarByPid(pid);
-        if (b64.empty() || !guard) {
+    const u64 generation = Common::NextendoAccount::GetGeneration();
+    std::thread{[generation, guard = QPointer<NextendoController>(this)] {
+        auto fetched = WebService::NextendoApi::GetMe();
+        if (!guard) {
             return;
         }
         QMetaObject::invokeMethod(
-            this,
-            [this, guard, uuid, b64] {
+            guard.data(),
+            [guard, generation, me = std::move(fetched)] {
                 if (!guard) {
                     return;
                 }
-                WriteProfileAvatar(uuid, b64);
+                NextendoController& c = *guard;
+                if (me.signed_out) {
+                    c.HandleSessionLost();
+                    return;
+                }
+                if (!me.ok || generation != Common::NextendoAccount::GetGeneration() ||
+                    me.pid != Common::NextendoAccount::GetPid()) {
+                    return; // out of reach, or signed out/switched while in flight
+                }
+                if (me.username != Common::NextendoAccount::GetUsername() ||
+                    me.friend_code != Common::NextendoAccount::GetFriendCode()) {
+                    Common::NextendoAccount::Save(me.pid, me.username, me.friend_code,
+                                                  Common::NextendoAccount::GetToken());
+                }
+                c.ApplyProfileName(me.username);
+                c.account = me;
+                if (me.avatar_version != c.own_avatar_version) {
+                    c.LoadOwnAvatar(me.pid, me.avatar_version);
+                }
+                emit c.AccountUpdated();
             },
             Qt::QueuedConnection);
     }}.detach();
 #endif
 }
 
-void NextendoController::WriteProfileAvatar(const Common::UUID& uuid,
-                                            const std::string& avatar_b64) {
+void NextendoController::LoadOwnAvatar(u64 pid, s64 avatar_version) {
+#ifdef ENABLE_WEB_SERVICE
+    own_avatar_version = avatar_version;
+    if (avatar_version == 0) {
+        own_avatar = {};
+        emit AccountUpdated();
+        return;
+    }
+    std::thread{[pid, avatar_version, guard = QPointer<NextendoController>(this)] {
+        const auto bytes = WebService::NextendoApi::GetAvatar(pid, avatar_version);
+        if (bytes.empty() || !guard) {
+            return;
+        }
+        QByteArray image(reinterpret_cast<const char*>(bytes.data()),
+                         static_cast<qsizetype>(bytes.size()));
+        QMetaObject::invokeMethod(
+            guard.data(),
+            [guard, pid, avatar_version, image] {
+                if (!guard || Common::NextendoAccount::GetPid() != pid ||
+                    guard->own_avatar_version != avatar_version) {
+                    return;
+                }
+                QPixmap pixmap;
+                if (!pixmap.loadFromData(image)) {
+                    return;
+                }
+                guard->own_avatar = pixmap;
+                // The games show the Switch profile picture: keep it the same as the account's.
+                const auto uuid = guard->system.GetProfileManager().GetLastOpenedUser();
+                if (!uuid.IsInvalid()) {
+                    guard->WriteProfileAvatar(uuid, image);
+                }
+                emit guard->AccountUpdated();
+            },
+            Qt::QueuedConnection);
+    }}.detach();
+#else
+    (void)pid;
+    (void)avatar_version;
+#endif
+}
+
+void NextendoController::WriteProfileAvatar(const Common::UUID& uuid, const QByteArray& bytes) {
     QImage image;
-    if (!image.loadFromData(QByteArray::fromBase64(QByteArray::fromStdString(avatar_b64)))) {
+    if (!image.loadFromData(bytes)) {
         return;
     }
     if (image.width() != 256 || image.height() != 256) {
@@ -371,7 +452,7 @@ void NextendoController::WriteProfileAvatar(const Common::UUID& uuid,
 
     QDir{}.mkpath(QFileInfo(image_path).absolutePath());
     if (image.save(image_path, "JPEG")) {
-        LOG_INFO(Frontend, "[Nextendo] Synced the active profile's avatar from the account");
+        LOG_INFO(Frontend, "[Online] Synced the active profile's picture from the account");
     }
 }
 
@@ -389,17 +470,25 @@ void NextendoController::PollFriends() {
         return;
     }
 
-    QPointer<NextendoController> self(this);
-    std::thread{[this, self] {
+    const u64 generation = Common::NextendoAccount::GetGeneration();
+    std::thread{[generation, self = QPointer<NextendoController>(this)] {
         auto fetched = WebService::NextendoApi::GetFriends();
-        if (!fetched.ok || !self) {
+        if (!self) {
             return;
         }
 
         QMetaObject::invokeMethod(
-            this,
-            [this, self, list = std::move(fetched)] {
+            self.data(),
+            [self, generation, list = std::move(fetched)] {
                 if (!self) {
+                    return;
+                }
+                NextendoController& c = *self;
+                if (!list.ok) {
+                    c.HandleSessionLost(); // no-op unless the server rejected the session
+                    return;
+                }
+                if (generation != Common::NextendoAccount::GetGeneration()) {
                     return;
                 }
                 std::vector<Common::NextendoFriends::Entry> cache;
@@ -407,63 +496,63 @@ void NextendoController::PollFriends() {
                 for (const auto& entry : list.friends) {
                     const auto decoded_image =
                         QByteArray::fromBase64(QByteArray::fromStdString(entry.image_base64));
-                    u64 account_id = 0;
-                    if (!entry.account_hex.empty()) {
-                        account_id = std::strtoull(entry.account_hex.c_str(), nullptr, 16);
-                    }
                     cache.push_back({entry.pid, entry.name, entry.presence_status,
                                      entry.app_field,
                                      std::vector<u8>(decoded_image.begin(), decoded_image.end()),
-                                     account_id, entry.is_console,
-                                     std::strtoull(entry.app_id.c_str(), nullptr, 16)});
+                                     0, false, std::strtoull(entry.app_id.c_str(), nullptr, 16)});
                 }
                 Common::NextendoFriends::Set(std::move(cache));
                 // The guest's INotificationService only signals once at construction; tell any
                 // Friends viewer already on screen that real data showed up.
                 Service::Friend::NotifyFriendsListUpdated();
 
-                const bool suppress = first_poll;
-                first_poll = false;
+                const bool suppress = c.first_poll;
+                c.first_poll = false;
 
                 std::map<u64, s32> current_status;
                 for (const auto& entry : list.friends) {
-                    const auto it = last_known_status.find(entry.pid);
-                    const bool was_online = it != last_known_status.end() && it->second != 0;
+                    const auto it = c.last_known_status.find(entry.pid);
+                    const bool was_online = it != c.last_known_status.end() && it->second != 0;
 
-                    // A single 0 can be a mid-transition blip on the server: require it twice
-                    // in a row (~20 s) before treating the friend as offline.
+                    // A single 0 can be a mid-transition blip: require it twice in a row before
+                    // treating the friend as offline.
                     if (entry.presence_status == 0 && was_online) {
-                        if (++offline_streak[entry.pid] < 2) {
+                        if (++c.offline_streak[entry.pid] < 2) {
                             current_status[entry.pid] = it->second;
                             continue;
                         }
                         if (!suppress) {
-                            emit FriendWentOffline(entry.pid, QString::fromStdString(entry.name),
-                                                   QString::fromStdString(entry.image_base64));
+                            emit c.FriendWentOffline(entry.pid, QString::fromStdString(entry.name),
+                                                     QString::fromStdString(entry.image_base64));
                         }
                     } else {
-                        offline_streak.erase(entry.pid);
+                        c.offline_streak.erase(entry.pid);
                         const bool was_offline =
-                            it == last_known_status.end() || it->second == 0;
+                            it == c.last_known_status.end() || it->second == 0;
                         if (!suppress && was_offline && entry.presence_status != 0) {
-                            emit FriendCameOnline(entry.pid, QString::fromStdString(entry.name),
-                                                  ResolveGameName(entry.app_id, entry.app_name),
-                                                  QString::fromStdString(entry.image_base64));
+                            emit c.FriendCameOnline(
+                                entry.pid, QString::fromStdString(entry.name),
+                                entry.presence_status == 2
+                                    ? c.ResolveGameName(entry.app_id, entry.app_name)
+                                    : QString{},
+                                QString::fromStdString(entry.image_base64));
                         }
                     }
                     current_status[entry.pid] = entry.presence_status;
                 }
-                last_known_status = std::move(current_status);
+                c.last_known_status = std::move(current_status);
 
                 std::set<u64> current_requests;
                 for (const auto& entry : list.requests) {
                     current_requests.insert(entry.pid);
-                    if (!suppress && !last_known_requests.contains(entry.pid)) {
-                        emit FriendRequestReceived(entry.pid, QString::fromStdString(entry.name),
-                                                   QString::fromStdString(entry.image_base64));
+                    if (!suppress && !c.last_known_requests.contains(entry.pid)) {
+                        emit c.FriendRequestReceived(entry.pid, QString::fromStdString(entry.name),
+                                                     QString::fromStdString(entry.image_base64));
                     }
                 }
-                last_known_requests = std::move(current_requests);
+                c.last_known_requests = std::move(current_requests);
+                c.friends = list;
+                emit c.FriendsUpdated();
             },
             Qt::QueuedConnection);
     }}.detach();

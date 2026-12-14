@@ -281,15 +281,10 @@ std::string BuildIdToken(const std::string& installed_version, u64 program_id) {
         fmt::format(R"({{"alg":"RS256","kid":"{}","typ":"id_token","jku":"{}"}})", BaasKeyId,
                     BaasJku);
 
-    // [Nextendo] Ride the signed nx2 token in the "nnex" claim so the auth server can
-    // cryptographically bind this NEX login to the account (anti-impersonation).
+    // Website account credentials stay in the desktop client.
     std::string nnex_claim;
-    if (Common::NextendoAccount::IsLinked()) {
-        const std::string tok = Common::NextendoAccount::GetToken();
-        if (!tok.empty()) {
-            nnex_claim = fmt::format(R"("nnex":"{}",)", tok);
-        }
-    } else if (const u64 test_pid = ConfiguredTestPid(); test_pid != 0) {
+    if (const u64 test_pid = ConfiguredTestPid();
+        !Common::NextendoAccount::IsLinked() && test_pid != 0) {
         // Unsigned test identity; NPLN servers only honour it in the bare-PID test range.
         nnex_claim = fmt::format(R"("npid":"{}",)", test_pid);
     }

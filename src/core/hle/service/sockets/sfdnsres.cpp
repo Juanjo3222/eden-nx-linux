@@ -230,7 +230,7 @@ static std::optional<std::string> GetNextendoRedirectIp(const std::string& host,
     // Just Dance 2022: exact service hosts on the lab or deployed Nextendo server.
     constexpr u64 JustDance2022 = 0x0100EA6014BB8000ULL;
     if (program_id == JustDance2022 &&
-        (server_ip == "127.0.0.5" || server_ip == "51.178.29.194") &&
+        (server_ip == "127.0.0.5" || server_ip == "38.7.24.63") &&
         (host == "public-ubiservices.ubi.com" ||
          host == "public-ws-ubiservices.ubi.com" || host == "jd.ubisoft.com" ||
          host == "phonescoring.jd.ubisoft.com" ||

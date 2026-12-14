@@ -7,10 +7,12 @@
 #include <set>
 #include <string>
 #include <QObject>
+#include <QPixmap>
 #include <QString>
 #include <QTimer>
 
 #include "common/common_types.h"
+#include "web_service/nextendo_api.h"
 
 namespace Core {
 class System;
@@ -22,8 +24,9 @@ struct UUID;
 
 class NextendoGameInvites;
 
-// Sign-in/out, friend-cache refresh, profile name/avatar sync and the friend poll.
-// One instance, owned by MainWindow.
+// Online account state: sign-in/out, the signed-in account (name, avatar, request count), the
+// friend poll that feeds the guest friend service and the notifications. One instance, owned by
+// MainWindow. Network calls run on worker threads; signals arrive on the UI thread.
 class NextendoController : public QObject {
     Q_OBJECT
 
@@ -44,12 +47,30 @@ public:
     std::string GetLocalAppId() const;
 
     void SignIn();
+    bool SignInInProgress() const {
+        return signing_in;
+    }
     void SignOut();
     void RefreshFriendCache();
+    // Re-reads the signed-in account (name, bio, picture version, request count).
+    void RefreshAccount();
     void NotifyFriendRequestSent(const QString& friend_code);
 
     void ManualSaveDownload(u64 title_id);
     void QuickStart(u64 title_id);
+
+    // Last known state, for windows that open later. Empty when signed out.
+    const WebService::NextendoApi::Me& Account() const {
+        return account;
+    }
+    const WebService::NextendoApi::FriendList& Friends() const {
+        return friends;
+    }
+    // The signed-in player's picture; null when none or not loaded yet.
+    const QPixmap& OwnAvatar() const {
+        return own_avatar;
+    }
+    int PendingRequests() const;
 
     NextendoGameInvites* GameInvites() const {
         return game_invites;
@@ -58,32 +79,42 @@ public:
 signals:
     void AccountLinked();
     void AccountUnlinked();
+    // Name, bio, picture or request count of the signed-in account changed.
+    void AccountUpdated();
+    void FriendsUpdated();
     void FriendCameOnline(u64 pid, QString name, QString game_name, QString avatar_base64);
     void FriendWentOffline(u64 pid, QString name, QString avatar_base64);
     void FriendRequestReceived(u64 pid, QString name, QString avatar_base64);
     void FriendRequestSent(QString friend_code);
     void StatusChanged(QString message);
     void QuickStartRequested(u64 title_id);
-    // Fired once the OAuth URL is known, whether or not the OS actually opened a browser.
+    // Fired once the connect URL is known, whether or not the OS actually opened a browser.
     void SignInUrlReady(QString url);
     void SignInFinished();
 
 private:
     void ApplyProfileName(const std::string& name);
-    // Re-reads the account's display name from the server and renames the active profile.
-    void SyncProfileName();
-    // Forces the active Switch profile's picture to match the linked account's avatar.
-    void SyncProfileAvatar();
-    void WriteProfileAvatar(const Common::UUID& uuid, const std::string& avatar_b64);
+    void LoadOwnAvatar(u64 pid, s64 avatar_version);
+    void WriteProfileAvatar(const Common::UUID& uuid, const QByteArray& image);
     void PollFriends();
+    // The server rejected the stored session (401): the API already forgot the token.
+    void HandleSessionLost();
+    void ResetState();
 
     Core::System& system;
     QTimer friend_poll_timer;
-    QTimer profile_name_timer;
+    QTimer account_timer;
     std::map<u64, s32> last_known_status;
     std::map<u64, int> offline_streak; // consecutive polls seen offline, not yet confirmed
     std::set<u64> last_known_requests;
     bool first_poll = true; // suppresses a notification burst for every friend online at boot
+    bool signing_in = false;
+    bool was_linked = false;
+
+    WebService::NextendoApi::Me account;
+    WebService::NextendoApi::FriendList friends;
+    QPixmap own_avatar;
+    s64 own_avatar_version = -1;
 
     NextendoGameInvites* game_invites = nullptr;
 };

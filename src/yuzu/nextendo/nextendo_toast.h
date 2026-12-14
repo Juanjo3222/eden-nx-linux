@@ -6,6 +6,7 @@
 #include <deque>
 #include <QFrame>
 #include <QString>
+#include <QPixmap>
 #include <QTimer>
 
 class QLabel;
@@ -22,7 +23,8 @@ public:
     explicit NextendoToast(QWidget* parent);
     ~NextendoToast() override;
 
-    void Show(const QString& title, const QString& detail, Kind kind);
+    void Show(const QString& title, const QString& detail, Kind kind,
+              const QPixmap& avatar = {});
     void ShowInvite(const QString& sender, const QString& detail, const QString& invite_id);
 
 signals:
@@ -39,6 +41,7 @@ private:
         QString detail;
         Kind kind;
         QString invite_id;
+        QPixmap avatar;
     };
 
     void Enqueue(Entry entry);
@@ -50,6 +53,7 @@ private:
     Entry current{};
     bool showing = false;
     QTimer hide_timer;
+    QLabel* avatar_label;
     QLabel* title_label;
     QLabel* detail_label;
     QPushButton* accept_button;

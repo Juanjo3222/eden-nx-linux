@@ -27,7 +27,7 @@ jobs:
           key: cpm-windows-${{ hashFiles('cpmfile.json', '**/cpmfile.json') }}
           restore-keys: cpm-windows-
 
-      - name: Generate Nextendo client id header
+      - name: Generate Online client id header
         shell: bash
         env:
           NEXTENDO_CLIENT_ID: ${{ secrets.NEXTENDO_CLIENT_ID }}

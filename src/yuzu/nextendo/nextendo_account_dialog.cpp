@@ -3,122 +3,184 @@
 
 #include <algorithm>
 #include <thread>
-#include <unordered_map>
+#include <vector>
 
+#include <QApplication>
 #include <QBuffer>
 #include <QCheckBox>
-#include <QComboBox>
-#include <QDateTime>
-#include <QDialogButtonBox>
+#include <QClipboard>
+#include <QDesktopServices>
+#include <QEvent>
+#include <QFile>
 #include <QFileDialog>
-#include <QGroupBox>
+#include <QFontMetrics>
+#include <QFrame>
+#include <QGuiApplication>
 #include <QHBoxLayout>
-#include <QIcon>
 #include <QImage>
-#include <QInputDialog>
+#include <QImageReader>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
-#include <QLocale>
+#include <QMenu>
 #include <QMessageBox>
-#include <QPixmap>
+#include <QPainter>
+#include <QPlainTextEdit>
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
-#include <QTabWidget>
+#include <QRegularExpressionValidator>
+#include <QSignalBlocker>
+#include <QStackedWidget>
+#include <QStyle>
+#include <QStyleOptionViewItem>
+#include <QStyledItemDelegate>
+#include <QToolButton>
+#include <QUrl>
 #include <QVBoxLayout>
 
-#include <fmt/format.h>
-
 #include "common/nextendo_account.h"
-#include "common/nextendo_compatible_titles.h"
-#include "common/nextendo_outgoing_requests.h"
-#include "common/settings.h"
 #include "core/core.h"
 #include "hid_core/hid_core.h"
 #include "qt_common/config/uisettings.h"
 #include "yuzu/nextendo/nextendo_account_dialog.h"
 #include "yuzu/nextendo/nextendo_controller.h"
-#include "yuzu/nextendo/nextendo_game_invites.h"
+#include "yuzu/nextendo/nextendo_ui.h"
 
-#ifdef ENABLE_WEB_SERVICE
-#include "web_service/nextendo_api.h"
-#endif
+namespace Api = WebService::NextendoApi;
 
 namespace {
 
+constexpr int kBioMaxChars = 160;
+constexpr int kBioMaxLines = 3;
+constexpr int kFriendAvatarSize = 40;
+constexpr int kRowAvatarSize = 36;
+
 constexpr int PidRole = Qt::UserRole + 1;
-constexpr int CodeRole = Qt::UserRole + 2;
-constexpr int NameRole = Qt::UserRole + 3;
-constexpr int InviteIdRole = Qt::UserRole + 4;
-constexpr int TitleIdRole = Qt::UserRole + 5;
+constexpr int NameRole = Qt::UserRole + 2;
+constexpr int CodeRole = Qt::UserRole + 3;
+constexpr int SubtitleRole = Qt::UserRole + 4;
+constexpr int StatusRole = Qt::UserRole + 5;
+constexpr int AvatarRole = Qt::UserRole + 6;
 
-QIcon IconFromBase64(const QString& b64, int size = 32) {
-    if (b64.isEmpty()) {
-        return {};
+// Draws one friend: round picture with a presence dot, name, and a muted status line.
+class FriendDelegate : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    QSize sizeHint(const QStyleOptionViewItem& option, const QModelIndex&) const override {
+        return QSize(option.rect.width(), 56);
     }
-    QPixmap pixmap;
-    if (!pixmap.loadFromData(QByteArray::fromBase64(b64.toLatin1()))) {
-        return {};
+
+    void paint(QPainter* painter, const QStyleOptionViewItem& option,
+               const QModelIndex& index) const override {
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+
+        const QPalette& palette = option.palette;
+        const bool selected = option.state.testFlag(QStyle::State_Selected);
+        const bool hovered = option.state.testFlag(QStyle::State_MouseOver);
+        const QRect row = option.rect.adjusted(4, 2, -4, -2);
+        if (selected || hovered) {
+            QColor fill = palette.color(QPalette::Highlight);
+            fill.setAlphaF(selected ? 0.22f : 0.10f);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(fill);
+            painter->drawRoundedRect(row, 8, 8);
+        }
+
+        const QPixmap avatar = index.data(AvatarRole).value<QPixmap>();
+        const int avatar_size = kFriendAvatarSize;
+        const QRect avatar_rect(row.left() + 10, row.center().y() - avatar_size / 2, avatar_size,
+                                avatar_size);
+        painter->drawPixmap(avatar_rect, avatar);
+
+        const int text_left = avatar_rect.right() + 12;
+        const QRect text_rect(text_left, row.top(), row.right() - text_left - 10, row.height());
+
+        QFont name_font = option.font;
+        name_font.setBold(true);
+        const QFontMetrics name_metrics(name_font);
+        const QFontMetrics sub_metrics(option.font);
+        const int total = name_metrics.height() + 2 + sub_metrics.height();
+        const int top = text_rect.center().y() - total / 2;
+
+        painter->setFont(name_font);
+        painter->setPen(palette.color(QPalette::Text));
+        painter->drawText(QRect(text_rect.left(), top, text_rect.width(), name_metrics.height()),
+                          Qt::AlignLeft | Qt::AlignVCenter,
+                          name_metrics.elidedText(index.data(NameRole).toString(), Qt::ElideRight,
+                                                  text_rect.width()));
+
+        const int status = index.data(StatusRole).toInt();
+        painter->setFont(option.font);
+        painter->setPen(status == 2 ? palette.color(QPalette::Highlight)
+                                    : OnlineUi::MutedText(palette));
+        painter->drawText(QRect(text_rect.left(), top + name_metrics.height() + 2,
+                                text_rect.width(), sub_metrics.height()),
+                          Qt::AlignLeft | Qt::AlignVCenter,
+                          sub_metrics.elidedText(index.data(SubtitleRole).toString(),
+                                                 Qt::ElideRight, text_rect.width()));
+        painter->restore();
     }
-    return QIcon(pixmap.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+};
+
+QLabel* MakeMuted(const QString& text, QWidget* parent) {
+    auto* label = new QLabel(text, parent);
+    label->setTextFormat(Qt::PlainText);
+    label->setWordWrap(true);
+    QPalette palette = label->palette();
+    palette.setColor(QPalette::WindowText, OnlineUi::MutedText(palette));
+    label->setPalette(palette);
+    return label;
 }
 
-[[maybe_unused]] QString PresenceText(s32 presence, const QString& game) {
-    switch (presence) {
-    case 2:
-        return game.isEmpty() ? NextendoAccountDialog::tr("Playing")
-                              : NextendoAccountDialog::tr("Playing %1").arg(game);
-    case 1:
-        return NextendoAccountDialog::tr("Online");
-    default:
-        return NextendoAccountDialog::tr("Offline");
-    }
+QLabel* MakeSectionTitle(const QString& text, QWidget* parent) {
+    auto* label = new QLabel(text, parent);
+    QFont font = label->font();
+    font.setBold(true);
+    font.setPointSizeF(font.pointSizeF() * 1.15);
+    label->setFont(font);
+    return label;
 }
 
-[[maybe_unused]] QString FormatSeconds(u64 seconds) {
-    const u64 hours = seconds / 3600;
-    const u64 minutes = (seconds % 3600) / 60;
-    if (hours > 0) {
-        return NextendoAccountDialog::tr("%1 h %2 min").arg(hours).arg(minutes);
-    }
-    return NextendoAccountDialog::tr("%1 min").arg(std::max<u64>(minutes, 1));
+QLabel* MakeEmptyState(const QString& text, QWidget* parent) {
+    auto* label = MakeMuted(text, parent);
+    label->setAlignment(Qt::AlignCenter);
+    label->setMinimumHeight(80);
+    return label;
 }
 
-QListWidget* MakeList(QWidget* parent) {
+QListWidget* MakePlainList(QWidget* parent) {
     auto* list = new QListWidget(parent);
-    list->setIconSize(QSize(32, 32));
-    list->setSelectionMode(QAbstractItemView::SingleSelection);
+    list->setObjectName(QStringLiteral("OnlineList"));
+    list->setFrameShape(QFrame::NoFrame);
+    list->setSelectionMode(QAbstractItemView::NoSelection);
+    list->setFocusPolicy(Qt::NoFocus);
+    list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     return list;
 }
 
-u64 SelectedPid(const QListWidget* list) {
-    const auto* item = list->currentItem();
-    return item ? item->data(PidRole).toULongLong() : 0;
+// "Playing Mario Kart 8 Deluxe" / "Online" / "Last seen 3 h ago".
+QString PresenceLine(const Api::Friend& person, const QString& game_name) {
+    switch (person.presence_status) {
+    case 2:
+        return NextendoAccountDialog::tr("Playing %1").arg(game_name);
+    case 1:
+        return person.where == "web" ? NextendoAccountDialog::tr("Online on the website")
+                                     : NextendoAccountDialog::tr("Online");
+    default: {
+        const QString when = OnlineUi::RelativeTime(QString::fromStdString(person.last_seen));
+        return when.isEmpty() ? NextendoAccountDialog::tr("Offline")
+                              : NextendoAccountDialog::tr("Last seen %1").arg(when);
+    }
+    }
 }
 
-#ifdef ENABLE_WEB_SERVICE
-QString PlayerDisplayName(const WebService::NextendoApi::LobbyPlayer& player) {
-    if (!player.name.empty()) {
-        return QString::fromStdString(player.name);
-    }
-    return QStringLiteral("#%1").arg(player.pid);
+QByteArray ToBytes(const std::vector<u8>& data) {
+    return QByteArray(reinterpret_cast<const char*>(data.data()),
+                      static_cast<qsizetype>(data.size()));
 }
-
-QString LobbyStateLine(const WebService::NextendoApi::Lobby& lobby) {
-    const QString state = lobby.state_code == "searching"
-                              ? NextendoAccountDialog::tr("Looking for players")
-                          : lobby.state_code == "matched" ? NextendoAccountDialog::tr("In a match")
-                                                          : QString();
-    if (state.isEmpty()) {
-        return NextendoAccountDialog::tr("%1 / %2 players").arg(lobby.count).arg(lobby.max);
-    }
-    return NextendoAccountDialog::tr("%1 / %2 players - %3")
-        .arg(lobby.count)
-        .arg(lobby.max)
-        .arg(state);
-}
-#endif
 
 } // Anonymous namespace
 
@@ -126,1041 +188,1122 @@ NextendoAccountDialog::NextendoAccountDialog(NextendoController* controller_,
                                              Core::System& system_, QWidget* parent,
                                              int initial_page)
     : QDialog(parent), controller(controller_), system(system_) {
-    setWindowTitle(tr("Nextendo Account"));
-    resize(720, 560);
+    setWindowTitle(tr("Online"));
+    setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
+    resize(880, 620);
+    setMinimumSize(720, 520);
 
-    // Otherwise the same physical controller drives this dialog and a running game at once.
-    system.HIDCore().SetGuestInputSuspended(true);
-
-    tabs = new QTabWidget(this);
-    tabs->addTab(BuildHomePage(), tr("Account"));
-    tabs->addTab(BuildFriendsPage(), tr("Friends"));
-    tabs->addTab(BuildPlayersPage(), tr("Players"));
-    tabs->addTab(BuildHistoryPage(), tr("Recently Played"));
-    tabs->addTab(BuildCloudSavesPage(), tr("Cloud Saves"));
-
-    status = new QLabel(this);
-    status->setWordWrap(true);
-
-    auto* close_buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
-    connect(close_buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    root = new QStackedWidget(this);
+    root->addWidget(BuildWelcome());
+    root->addWidget(BuildSignedIn());
 
     auto* layout = new QVBoxLayout(this);
-    layout->addWidget(tabs, 1);
-    auto* bottom = new QHBoxLayout;
-    bottom->addWidget(status, 1);
-    bottom->addWidget(close_buttons);
-    layout->addLayout(bottom);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(root);
 
-    tabs->setCurrentIndex(std::clamp(initial_page, 0, tabs->count() - 1));
+    ApplyStyle();
 
-    RefreshProfile();
-    RefreshPing();
-    RefreshFriends();
-    RefreshHistory();
-    RefreshPlayers();
-    RefreshCloudSaveTab();
+    message_timer.setSingleShot(true);
+    connect(&message_timer, &QTimer::timeout, this, [this] { message_label->clear(); });
 
-    connect(controller, &NextendoController::StatusChanged, this, [this](const QString& message) {
-        if (!message.isEmpty()) {
-            status->setText(message);
-        }
+    connect(controller, &NextendoController::AccountLinked, this,
+            &NextendoAccountDialog::OnLinkStateChanged);
+    connect(controller, &NextendoController::AccountUnlinked, this,
+            &NextendoAccountDialog::OnLinkStateChanged);
+    connect(controller, &NextendoController::AccountUpdated, this, [this] {
+        UpdateHeader();
+        LoadProfileFields();
+    });
+    connect(controller, &NextendoController::FriendsUpdated, this, [this] {
+        UpdateFriends();
+        UpdateRequests();
+        UpdateSidebar();
+    });
+    connect(controller, &NextendoController::StatusChanged, this,
+            [this](const QString& message) { ShowMessage(message); });
+    connect(controller, &NextendoController::SignInUrlReady, this, [this](const QString& url) {
+        welcome_link->setText(url);
+        welcome_link->setVisible(true);
+        welcome_hint->setText(tr("Finish signing in in your browser. If nothing opened, copy "
+                                 "this link into any browser:"));
+    });
+    connect(controller, &NextendoController::SignInFinished, this, [this] {
+        sign_in_button->setEnabled(true);
+        sign_in_button->setText(tr("Sign in with your Online account"));
+        welcome_link->setVisible(false);
+        welcome_hint->clear();
     });
 
+    // Friends refresh a little faster while the window is open.
     refresh_timer.setInterval(15000);
-    connect(&refresh_timer, &QTimer::timeout, this, &NextendoAccountDialog::RefreshFriends);
-    connect(&refresh_timer, &QTimer::timeout, this, &NextendoAccountDialog::RefreshPlayers);
-    connect(&refresh_timer, &QTimer::timeout, this, &NextendoAccountDialog::RefreshCloudSaveTab);
-    if (auto* invites = controller->GameInvites()) {
-        connect(invites, &NextendoGameInvites::Changed, this,
-                &NextendoAccountDialog::RefreshInvites);
-        connect(&refresh_timer, &QTimer::timeout, invites, &NextendoGameInvites::Refresh);
-        invites->Refresh();
-    }
-    RefreshInvites();
+    connect(&refresh_timer, &QTimer::timeout, controller, &NextendoController::RefreshFriendCache);
     refresh_timer.start();
 
-    connect(tabs, &QTabWidget::currentChanged, this, [this](int index) {
-        if (index == kHistoryPage) {
-            RefreshHistory();
-        } else if (index == kCloudSavesPage) {
-            RefreshCloudSaveTab();
-        }
-    });
+    OnLinkStateChanged();
+    ShowPage(initial_page);
+    controller->RefreshAccount();
+    controller->RefreshFriendCache();
 }
 
 NextendoAccountDialog::~NextendoAccountDialog() {
     system.HIDCore().SetGuestInputSuspended(false);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Page construction
-
-QWidget* NextendoAccountDialog::BuildHomePage() {
-    auto* page = new QWidget;
-    avatar_label = new QLabel(page);
-    avatar_label->setFixedSize(96, 96);
-    avatar_label->setScaledContents(true);
-    avatar_label->setFrameShape(QFrame::Box);
-
-    name_label = new QLabel(QString::fromStdString(Common::NextendoAccount::GetUsername()), page);
-    QFont name_font = name_label->font();
-    name_font.setPointSize(name_font.pointSize() + 4);
-    name_font.setBold(true);
-    name_label->setFont(name_font);
-    code_label = new QLabel(
-        tr("Friend code: %1").arg(QString::fromStdString(Common::NextendoAccount::GetFriendCode())),
-        page);
-    code_label->setTextInteractionFlags(Qt::TextSelectableByMouse);
-
-    online_label = new QLabel(page);
-    if (Settings::values.enable_nextendo.GetValue()) {
-        online_label->setText(tr("Network redirection: enabled"));
-    } else {
-        online_label->setText(
-            tr("Network redirection: DISABLED. Enable it in the Nextendo menu to play online."));
+void NextendoAccountDialog::changeEvent(QEvent* event) {
+    // Otherwise the same physical controller drives this window and a running game at once.
+    // The window is modeless, so only while it has the focus.
+    if (event->type() == QEvent::ActivationChange) {
+        system.HIDCore().SetGuestInputSuspended(isActiveWindow());
+    } else if (event->type() == QEvent::PaletteChange) {
+        UpdateHeader();
+        UpdateFriends();
+        UpdateRequests();
     }
-    online_label->setWordWrap(true);
-    ping_label = new QLabel(tr("Server: checking..."), page);
+    QDialog::changeEvent(event);
+}
 
-    auto* change_avatar = new QPushButton(tr("Change Profile Picture..."), page);
-    auto* change_name = new QPushButton(tr("Change Username..."), page);
-    auto* recheck = new QPushButton(tr("Check Connection"), page);
-    connect(change_avatar, &QPushButton::clicked, this, &NextendoAccountDialog::OnChangeAvatar);
-    connect(change_name, &QPushButton::clicked, this, &NextendoAccountDialog::OnEditUsername);
-    connect(recheck, &QPushButton::clicked, this, &NextendoAccountDialog::RefreshPing);
+void NextendoAccountDialog::ShowPage(int page) {
+    if (sidebar && page >= 0 && page < sidebar->count()) {
+        sidebar->setCurrentRow(page);
+    }
+}
 
-    notifications_checkbox = new QCheckBox(tr("Show friend notifications"), page);
-    notifications_checkbox->setChecked(
-        UISettings::values.nextendo_notifications_enabled.GetValue());
-    connect(notifications_checkbox, &QCheckBox::toggled, this, [](bool checked) {
-        UISettings::values.nextendo_notifications_enabled.SetValue(checked);
+void NextendoAccountDialog::ApplyStyle() {
+    // Palette references only: the window follows the app's light or dark theme.
+    setStyleSheet(QStringLiteral(
+        "#OnlineHeader { background: palette(base); border-bottom: 1px solid palette(mid); }"
+        "#OnlineNav { background: transparent; border: none; outline: 0; }"
+        "#OnlineNav::item { padding: 9px 12px; margin: 1px 0; border-radius: 7px; }"
+        "#OnlineNav::item:hover { background: palette(alternate-base); }"
+        "#OnlineNav::item:selected { background: palette(highlight);"
+        " color: palette(highlighted-text); }"
+        "#OnlineList { background: transparent; }"
+        "#OnlineCard { background: palette(base); border: 1px solid palette(mid);"
+        " border-radius: 12px; }"
+        "#OnlineCard QLabel { background: transparent; }"
+        "#OnlineWelcome { background: palette(base); border: 1px solid palette(mid);"
+        " border-radius: 16px; }"
+        "#OnlineWelcome QLabel { background: transparent; }"
+        "#OnlineRow { border-bottom: 1px solid palette(midlight); }"
+        "#OnlinePrimary { padding: 7px 18px; font-weight: bold; }"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Construction
+
+QWidget* NextendoAccountDialog::BuildWelcome() {
+    auto* page = new QWidget;
+
+    auto* card = new QFrame(page);
+    card->setObjectName(QStringLiteral("OnlineWelcome"));
+    card->setMaximumWidth(460);
+
+    auto* logo = new QLabel(card);
+    logo->setAlignment(Qt::AlignCenter);
+    {
+        // A soft disc in the highlight color, as a quiet emblem of the online area.
+        const qreal dpr = devicePixelRatioF();
+        QPixmap emblem(qRound(64 * dpr), qRound(64 * dpr));
+        emblem.fill(Qt::transparent);
+        QPainter painter(&emblem);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QColor ring = palette().color(QPalette::Highlight);
+        painter.setPen(QPen(ring, 5 * dpr));
+        ring.setAlphaF(0.15f);
+        painter.setBrush(ring);
+        painter.drawEllipse(QRectF(4 * dpr, 4 * dpr, 56 * dpr, 56 * dpr));
+        painter.end();
+        emblem.setDevicePixelRatio(dpr);
+        logo->setPixmap(emblem);
+    }
+
+    auto* title = new QLabel(tr("Online"), card);
+    title->setAlignment(Qt::AlignCenter);
+    QFont title_font = title->font();
+    title_font.setPointSizeF(title_font.pointSizeF() * 1.9);
+    title_font.setBold(true);
+    title->setFont(title_font);
+
+    auto* subtitle = MakeMuted(tr("See when your friends are online and what they play, add new "
+                                  "friends and keep the same profile picture in Eden and on "
+                                  "the website."),
+                               card);
+    subtitle->setAlignment(Qt::AlignCenter);
+
+    sign_in_button = new QPushButton(tr("Sign in with your Online account"), card);
+    sign_in_button->setObjectName(QStringLiteral("OnlinePrimary"));
+    sign_in_button->setDefault(true);
+    sign_in_button->setCursor(Qt::PointingHandCursor);
+    connect(sign_in_button, &QPushButton::clicked, this, [this] {
+        sign_in_button->setEnabled(false);
+        sign_in_button->setText(tr("Waiting for your browser..."));
+        welcome_hint->setText(tr("Finish signing in in your browser, then come back here."));
+        controller->SignIn();
     });
 
-    auto* info = new QVBoxLayout;
-    info->addWidget(name_label);
-    info->addWidget(code_label);
-    info->addWidget(online_label);
-    info->addWidget(ping_label);
-    info->addStretch(1);
+    auto* create_button = new QPushButton(tr("Create an account"), card);
+    create_button->setFlat(true);
+    create_button->setCursor(Qt::PointingHandCursor);
+    connect(create_button, &QPushButton::clicked, this,
+            [this] { OpenWebsite(QStringLiteral("/register")); });
 
-    auto* top = new QHBoxLayout;
-    top->addWidget(avatar_label, 0, Qt::AlignTop);
-    top->addLayout(info, 1);
+    welcome_hint = MakeMuted(QString{}, card);
+    welcome_hint->setAlignment(Qt::AlignCenter);
+    welcome_link = new QLineEdit(card);
+    welcome_link->setReadOnly(true);
+    welcome_link->setVisible(false);
 
-    auto* buttons = new QHBoxLayout;
-    buttons->addWidget(change_avatar);
-    buttons->addWidget(change_name);
-    buttons->addWidget(recheck);
-    buttons->addStretch(1);
+    auto* privacy = MakeMuted(tr("Signing in happens on the website: Eden never sees your "
+                                 "password."),
+                              card);
+    privacy->setAlignment(Qt::AlignCenter);
+    QFont small = privacy->font();
+    small.setPointSizeF(small.pointSizeF() * 0.9);
+    privacy->setFont(small);
+
+    auto* card_layout = new QVBoxLayout(card);
+    card_layout->setContentsMargins(36, 32, 36, 28);
+    card_layout->setSpacing(12);
+    card_layout->addWidget(logo);
+    card_layout->addWidget(title);
+    card_layout->addWidget(subtitle);
+    card_layout->addSpacing(8);
+    card_layout->addWidget(sign_in_button);
+    card_layout->addWidget(create_button);
+    card_layout->addWidget(welcome_hint);
+    card_layout->addWidget(welcome_link);
+    card_layout->addSpacing(4);
+    card_layout->addWidget(privacy);
 
     auto* layout = new QVBoxLayout(page);
-    layout->addLayout(top);
-    layout->addLayout(buttons);
-    layout->addWidget(notifications_checkbox);
+    layout->setContentsMargins(24, 24, 24, 24);
     layout->addStretch(1);
+    layout->addWidget(card, 0, Qt::AlignHCenter);
+    layout->addStretch(1);
+    return page;
+}
+
+QWidget* NextendoAccountDialog::BuildHeader() {
+    auto* header = new QFrame;
+    header->setObjectName(QStringLiteral("OnlineHeader"));
+
+    header_avatar = new QLabel(header);
+    header_avatar->setFixedSize(72, 72);
+
+    header_name = new QLabel(header);
+    QFont name_font = header_name->font();
+    name_font.setPointSizeF(name_font.pointSizeF() * 1.6);
+    name_font.setBold(true);
+    header_name->setFont(name_font);
+
+    header_code = MakeMuted(QString{}, header);
+    header_code->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto* copy_code = new QToolButton(header);
+    copy_code->setText(tr("Copy"));
+    copy_code->setAutoRaise(true);
+    copy_code->setCursor(Qt::PointingHandCursor);
+    copy_code->setToolTip(tr("Copy your friend code"));
+    connect(copy_code, &QToolButton::clicked, this, [this] {
+        QGuiApplication::clipboard()->setText(
+            QString::fromStdString(Common::NextendoAccount::GetFriendCode()));
+        ShowMessage(tr("Friend code copied."));
+    });
+
+    header_status = new QLabel(header);
+
+    auto* code_row = new QHBoxLayout;
+    code_row->setSpacing(4);
+    code_row->addWidget(header_code);
+    code_row->addWidget(copy_code);
+    code_row->addStretch(1);
+
+    auto* info = new QVBoxLayout;
+    info->setSpacing(2);
+    info->addStretch(1);
+    info->addWidget(header_name);
+    info->addLayout(code_row);
+    info->addWidget(header_status);
+    info->addStretch(1);
+
+    auto* edit_profile = new QPushButton(tr("Edit profile"), header);
+    connect(edit_profile, &QPushButton::clicked, this, [this] { ShowPage(kProfilePage); });
+    auto* sign_out = new QPushButton(tr("Sign out"), header);
+    connect(sign_out, &QPushButton::clicked, this, [this] {
+        if (QMessageBox::question(this, tr("Sign out"), tr("Sign out of your Online account?"),
+                                  QMessageBox::Yes | QMessageBox::No,
+                                  QMessageBox::No) == QMessageBox::Yes) {
+            controller->SignOut();
+        }
+    });
+
+    auto* buttons = new QVBoxLayout;
+    buttons->addStretch(1);
+    auto* button_row = new QHBoxLayout;
+    button_row->addWidget(edit_profile);
+    button_row->addWidget(sign_out);
+    buttons->addLayout(button_row);
+    buttons->addStretch(1);
+
+    auto* layout = new QHBoxLayout(header);
+    layout->setContentsMargins(24, 18, 24, 18);
+    layout->setSpacing(16);
+    layout->addWidget(header_avatar);
+    layout->addLayout(info, 1);
+    layout->addLayout(buttons);
+    return header;
+}
+
+QWidget* NextendoAccountDialog::BuildSignedIn() {
+    auto* page = new QWidget;
+
+    sidebar = new QListWidget(page);
+    sidebar->setObjectName(QStringLiteral("OnlineNav"));
+    sidebar->setFixedWidth(190);
+    sidebar->addItem(tr("Friends"));
+    sidebar->addItem(tr("Requests"));
+    sidebar->addItem(tr("Add friend"));
+    sidebar->addItem(tr("Profile"));
+
+    pages = new QStackedWidget(page);
+    pages->addWidget(BuildFriendsPage());
+    pages->addWidget(BuildRequestsPage());
+    pages->addWidget(BuildAddFriendPage());
+    pages->addWidget(BuildProfilePage());
+    connect(sidebar, &QListWidget::currentRowChanged, this, [this](int row) {
+        if (row < 0) {
+            return;
+        }
+        pages->setCurrentIndex(row);
+        if (row == kAddFriendPage) {
+            lookup_input->setFocus();
+        } else if (row == kProfilePage) {
+            LoadProfileFields();
+        }
+    });
+
+    message_label = MakeMuted(QString{}, page);
+
+    auto* body = new QHBoxLayout;
+    body->setContentsMargins(16, 16, 20, 8);
+    body->setSpacing(16);
+    body->addWidget(sidebar);
+    body->addWidget(pages, 1);
+
+    auto* footer = new QHBoxLayout;
+    footer->setContentsMargins(24, 4, 20, 12);
+    footer->addWidget(message_label, 1);
+    auto* close_button = new QPushButton(tr("Close"), page);
+    connect(close_button, &QPushButton::clicked, this, &QDialog::close);
+    footer->addWidget(close_button);
+
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    layout->addWidget(BuildHeader());
+    layout->addLayout(body, 1);
+    layout->addLayout(footer);
     return page;
 }
 
 QWidget* NextendoAccountDialog::BuildFriendsPage() {
     auto* page = new QWidget;
 
-    // Left column: friends.
     friend_search = new QLineEdit(page);
-    friend_search->setPlaceholderText(tr("Search friends"));
+    friend_search->setPlaceholderText(tr("Search by name or friend code"));
     friend_search->setClearButtonEnabled(true);
     connect(friend_search, &QLineEdit::textChanged, this,
             &NextendoAccountDialog::ApplyFriendFilter);
-    friends_list = MakeList(page);
-    auto* remove_button = new QPushButton(tr("Remove Friend"), page);
-    auto* report_button = new QPushButton(tr("Report..."), page);
-    connect(remove_button, &QPushButton::clicked, this, &NextendoAccountDialog::OnRemoveFriend);
-    connect(report_button, &QPushButton::clicked, this,
-            [this] { OnReport(friends_list); });
 
-    friend_code_input = new QLineEdit(page);
-    friend_code_input->setPlaceholderText(tr("Friend code"));
-    add_button = new QPushButton(tr("Add Friend"), page);
-    connect(add_button, &QPushButton::clicked, this, &NextendoAccountDialog::OnAdd);
-    connect(friend_code_input, &QLineEdit::returnPressed, this, &NextendoAccountDialog::OnAdd);
+    online_only = new QToolButton(page);
+    online_only->setText(tr("Online only"));
+    online_only->setCheckable(true);
+    connect(online_only, &QToolButton::toggled, this, &NextendoAccountDialog::ApplyFriendFilter);
 
-    auto* add_row = new QHBoxLayout;
-    add_row->addWidget(friend_code_input, 1);
-    add_row->addWidget(add_button);
-    auto* friend_buttons = new QHBoxLayout;
-    friend_buttons->addWidget(remove_button);
-    friend_buttons->addWidget(report_button);
-    friend_buttons->addStretch(1);
-
-    auto* left = new QVBoxLayout;
-    left->addWidget(new QLabel(tr("Friends"), page));
-    left->addWidget(friend_search);
-    left->addWidget(friends_list, 1);
-    left->addLayout(friend_buttons);
-    left->addLayout(add_row);
-
-    // Right column: invitations and requests.
-    invites_list = MakeList(page);
-    auto* invite_accept = new QPushButton(tr("Join"), page);
-    auto* invite_decline = new QPushButton(tr("Decline"), page);
-    connect(invite_accept, &QPushButton::clicked, this, &NextendoAccountDialog::OnAcceptInvite);
-    connect(invite_decline, &QPushButton::clicked, this, &NextendoAccountDialog::OnDeclineInvite);
-    connect(invites_list, &QListWidget::itemDoubleClicked, this,
-            &NextendoAccountDialog::OnAcceptInvite);
-
-    requests_list = MakeList(page);
-    auto* request_accept = new QPushButton(tr("Accept"), page);
-    auto* request_decline = new QPushButton(tr("Decline"), page);
-    connect(request_accept, &QPushButton::clicked, this, &NextendoAccountDialog::OnAcceptRequest);
-    connect(request_decline, &QPushButton::clicked, this,
-            &NextendoAccountDialog::OnDeclineRequest);
-
-    outgoing_list = MakeList(page);
-    auto* outgoing_cancel = new QPushButton(tr("Cancel Request"), page);
-    connect(outgoing_cancel, &QPushButton::clicked, this,
-            &NextendoAccountDialog::OnCancelOutgoing);
-
-    const auto make_row = [](QPushButton* a, QPushButton* b) {
-        auto* row = new QHBoxLayout;
-        row->addWidget(a);
-        if (b) {
-            row->addWidget(b);
-        }
-        row->addStretch(1);
-        return row;
-    };
-
-    auto* right = new QVBoxLayout;
-    right->addWidget(new QLabel(tr("Game invitations"), page));
-    right->addWidget(invites_list, 1);
-    right->addLayout(make_row(invite_accept, invite_decline));
-    right->addWidget(new QLabel(tr("Incoming friend requests"), page));
-    right->addWidget(requests_list, 1);
-    right->addLayout(make_row(request_accept, request_decline));
-    right->addWidget(new QLabel(tr("Sent friend requests"), page));
-    right->addWidget(outgoing_list, 1);
-    right->addLayout(make_row(outgoing_cancel, nullptr));
-
-    auto* layout = new QHBoxLayout(page);
-    layout->addLayout(left, 3);
-    layout->addLayout(right, 2);
-    return page;
-}
-
-QWidget* NextendoAccountDialog::BuildPlayersPage() {
-    auto* page = new QWidget;
-    lobby_state_label = new QLabel(tr("Not in a lobby."), page);
-    lobby_list = MakeList(page);
-    recent_players_list = MakeList(page);
-
-    const auto make_buttons = [this, page](QListWidget* list) {
-        auto* add = new QPushButton(tr("Add Friend"), page);
-        auto* report = new QPushButton(tr("Report..."), page);
-        connect(add, &QPushButton::clicked, this, [this, list] { OnAddPlayer(list); });
-        connect(report, &QPushButton::clicked, this, [this, list] { OnReport(list); });
-        auto* row = new QHBoxLayout;
-        row->addWidget(add);
-        row->addWidget(report);
-        row->addStretch(1);
-        return row;
-    };
-
-    auto* layout = new QVBoxLayout(page);
-    layout->addWidget(new QLabel(tr("Current lobby"), page));
-    layout->addWidget(lobby_state_label);
-    layout->addWidget(lobby_list, 1);
-    layout->addLayout(make_buttons(lobby_list));
-    layout->addWidget(new QLabel(tr("Recently met players"), page));
-    layout->addWidget(recent_players_list, 1);
-    layout->addLayout(make_buttons(recent_players_list));
-    return page;
-}
-
-QWidget* NextendoAccountDialog::BuildHistoryPage() {
-    auto* page = new QWidget;
-    history_list = MakeList(page);
-    history_list->setIconSize(QSize(48, 48));
-    auto* quick_start = new QPushButton(tr("Quick Start"), page);
-    connect(quick_start, &QPushButton::clicked, this, &NextendoAccountDialog::OnQuickStart);
-    connect(history_list, &QListWidget::itemDoubleClicked, this,
-            &NextendoAccountDialog::OnQuickStart);
-
-    auto* row = new QHBoxLayout;
-    row->addWidget(quick_start);
-    row->addStretch(1);
-    auto* layout = new QVBoxLayout(page);
-    layout->addWidget(history_list, 1);
-    layout->addLayout(row);
-    return page;
-}
-
-QWidget* NextendoAccountDialog::BuildCloudSavesPage() {
-    auto* page = new QWidget;
-    cloud_save_status = new QLabel(page);
-    cloud_save_status->setWordWrap(true);
-    cloud_save_picker = new QComboBox(page);
-    cloud_save_picker->setIconSize(QSize(32, 32));
-    cloud_save_download_button = new QPushButton(tr("Download Save from Cloud"), page);
-    connect(cloud_save_download_button, &QPushButton::clicked, this, [this] {
-        const u64 title_id = cloud_save_picker->currentData().toULongLong();
-        if (title_id == 0) {
-            return;
-        }
-        if (!Confirm(tr("Cloud Save"),
-                     tr("Replace the local save of %1 with the cloud save?")
-                         .arg(cloud_save_picker->currentText()))) {
-            return;
-        }
-        controller->ManualSaveDownload(title_id);
+    friends_list = new QListWidget(page);
+    friends_list->setObjectName(QStringLiteral("OnlineList"));
+    friends_list->setFrameShape(QFrame::NoFrame);
+    friends_list->setItemDelegate(new FriendDelegate(friends_list));
+    friends_list->setMouseTracking(true);
+    friends_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    friends_list->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(friends_list, &QListWidget::customContextMenuRequested, this,
+            &NextendoAccountDialog::ShowFriendMenu);
+    connect(friends_list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
+        OpenProfileOnWebsite(item->data(NameRole).toString());
     });
 
-    cloud_save_auto_sync_checkbox =
-        new QCheckBox(tr("Sync saves automatically (download on boot, upload on stop)"), page);
-    cloud_save_auto_sync_checkbox->setChecked(
-        Settings::values.nextendo_cloud_sync_enabled.GetValue());
-    connect(cloud_save_auto_sync_checkbox, &QCheckBox::toggled, this, [](bool checked) {
-        Settings::values.nextendo_cloud_sync_enabled.SetValue(checked);
-    });
+    friends_empty = MakeEmptyState(QString{}, page);
 
-    auto* row = new QHBoxLayout;
-    row->addWidget(cloud_save_picker, 1);
-    row->addWidget(cloud_save_download_button);
+    auto* search_row = new QHBoxLayout;
+    search_row->addWidget(friend_search, 1);
+    search_row->addWidget(online_only);
 
     auto* layout = new QVBoxLayout(page);
-    layout->addWidget(cloud_save_status);
-    layout->addLayout(row);
-    layout->addWidget(cloud_save_auto_sync_checkbox);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(MakeSectionTitle(tr("Friends"), page));
+    layout->addLayout(search_row);
+    layout->addWidget(friends_list, 1);
+    layout->addWidget(friends_empty);
+    return page;
+}
+
+QWidget* NextendoAccountDialog::BuildRequestsPage() {
+    auto* page = new QWidget;
+
+    incoming_list = MakePlainList(page);
+    incoming_empty = MakeEmptyState(tr("No friend requests right now."), page);
+    sent_title = MakeSectionTitle(tr("Sent"), page);
+    sent_list = MakePlainList(page);
+
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(MakeSectionTitle(tr("Friend requests"), page));
+    layout->addWidget(incoming_list, 3);
+    layout->addWidget(incoming_empty);
+    layout->addSpacing(8);
+    layout->addWidget(sent_title);
+    layout->addWidget(sent_list, 2);
+    return page;
+}
+
+QWidget* NextendoAccountDialog::BuildAddFriendPage() {
+    auto* page = new QWidget;
+
+    lookup_input = new QLineEdit(page);
+    lookup_input->setPlaceholderText(tr("Friend code (SW-1234-5678-9012) or @username"));
+    lookup_input->setAccessibleName(tr("Friend code or username"));
+    lookup_input->setClearButtonEnabled(true);
+    lookup_button = new QPushButton(tr("Search"), page);
+    lookup_button->setDefault(false);
+    connect(lookup_button, &QPushButton::clicked, this, &NextendoAccountDialog::LookupPlayer);
+    connect(lookup_input, &QLineEdit::returnPressed, this, &NextendoAccountDialog::LookupPlayer);
+
+    auto* input_row = new QHBoxLayout;
+    input_row->addWidget(lookup_input, 1);
+    input_row->addWidget(lookup_button);
+
+    preview_card = new QFrame(page);
+    preview_card->setObjectName(QStringLiteral("OnlineCard"));
+    preview_avatar = new QLabel(preview_card);
+    preview_avatar->setFixedSize(64, 64);
+    preview_name = new QLabel(preview_card);
+    QFont name_font = preview_name->font();
+    name_font.setPointSizeF(name_font.pointSizeF() * 1.3);
+    name_font.setBold(true);
+    preview_name->setFont(name_font);
+    preview_code = MakeMuted(QString{}, preview_card);
+    preview_bio = new QLabel(preview_card);
+    preview_bio->setTextFormat(Qt::PlainText);
+    preview_bio->setWordWrap(true);
+    preview_action = new QPushButton(preview_card);
+    preview_action->setObjectName(QStringLiteral("OnlinePrimary"));
+    connect(preview_action, &QPushButton::clicked, this,
+            &NextendoAccountDialog::SendRequestToPreview);
+
+    auto* preview_text = new QVBoxLayout;
+    preview_text->setSpacing(2);
+    preview_text->addWidget(preview_name);
+    preview_text->addWidget(preview_code);
+    preview_text->addWidget(preview_bio);
+
+    auto* preview_layout = new QHBoxLayout(preview_card);
+    preview_layout->setContentsMargins(16, 14, 16, 14);
+    preview_layout->setSpacing(14);
+    preview_layout->addWidget(preview_avatar, 0, Qt::AlignTop);
+    preview_layout->addLayout(preview_text, 1);
+    preview_layout->addWidget(preview_action, 0, Qt::AlignVCenter);
+    preview_card->setVisible(false);
+
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(MakeSectionTitle(tr("Add a friend"), page));
+    layout->addWidget(MakeMuted(tr("Ask your friend for their friend code or username. You'll "
+                                   "see who it is before sending the request."),
+                                page));
+    layout->addSpacing(6);
+    layout->addLayout(input_row);
+    layout->addSpacing(10);
+    layout->addWidget(preview_card);
     layout->addStretch(1);
     return page;
 }
 
+QWidget* NextendoAccountDialog::BuildProfilePage() {
+    auto* page = new QWidget;
+
+    // Picture
+    profile_avatar = new QLabel(page);
+    profile_avatar->setFixedSize(112, 112);
+    auto* change_picture = new QPushButton(tr("Change picture..."), page);
+    connect(change_picture, &QPushButton::clicked, this, &NextendoAccountDialog::ChoosePicture);
+    remove_picture_button = new QPushButton(tr("Remove picture"), page);
+    connect(remove_picture_button, &QPushButton::clicked, this,
+            &NextendoAccountDialog::RemovePicture);
+    auto* picture_buttons = new QVBoxLayout;
+    picture_buttons->addStretch(1);
+    picture_buttons->addWidget(change_picture);
+    picture_buttons->addWidget(remove_picture_button);
+    picture_buttons->addWidget(MakeMuted(tr("JPEG, PNG, WebP or GIF. The website shows the "
+                                            "same picture."),
+                                         page));
+    picture_buttons->addStretch(1);
+    auto* picture_row = new QHBoxLayout;
+    picture_row->setSpacing(18);
+    picture_row->addWidget(profile_avatar);
+    picture_row->addLayout(picture_buttons, 1);
+
+    // Username
+    username_edit = new QLineEdit(page);
+    username_edit->setMaxLength(16);
+    username_edit->setValidator(new QRegularExpressionValidator(
+        QRegularExpression(QStringLiteral("[A-Za-z0-9_-]{0,16}")), username_edit));
+    username_save = new QPushButton(tr("Save"), page);
+    username_save->setEnabled(false);
+    connect(username_edit, &QLineEdit::textEdited, this, [this](const QString& text) {
+        username_save->setEnabled(text.size() >= 3 &&
+                                  text != QString::fromStdString(
+                                              Common::NextendoAccount::GetUsername()));
+    });
+    connect(username_save, &QPushButton::clicked, this, &NextendoAccountDialog::SaveUsername);
+    connect(username_edit, &QLineEdit::returnPressed, this, [this] {
+        if (username_save->isEnabled()) {
+            SaveUsername();
+        }
+    });
+    auto* username_row = new QHBoxLayout;
+    username_row->addWidget(username_edit, 1);
+    username_row->addWidget(username_save);
+
+    // Bio
+    bio_edit = new QPlainTextEdit(page);
+    bio_edit->setPlaceholderText(tr("A few words about you"));
+    bio_edit->setTabChangesFocus(true);
+    bio_edit->setFixedHeight(bio_edit->fontMetrics().lineSpacing() * 4 + 16);
+    bio_counter = MakeMuted(QString{}, page);
+    bio_save = new QPushButton(tr("Save"), page);
+    bio_save->setEnabled(false);
+    connect(bio_edit, &QPlainTextEdit::textChanged, this,
+            &NextendoAccountDialog::UpdateBioCounter);
+    connect(bio_save, &QPushButton::clicked, this, &NextendoAccountDialog::SaveBio);
+    auto* bio_row = new QHBoxLayout;
+    bio_row->addWidget(bio_counter, 1);
+    bio_row->addWidget(bio_save);
+
+    notifications_checkbox = new QCheckBox(tr("Show a notification when a friend comes online or "
+                                              "sends a request"),
+                                           page);
+    notifications_checkbox->setChecked(
+        UISettings::values.nextendo_notifications_enabled.GetValue());
+    connect(notifications_checkbox, &QCheckBox::toggled, this, [](bool checked) {
+        UISettings::values.nextendo_notifications_enabled.SetValue(checked);
+    });
+
+    auto* website = new QPushButton(tr("Privacy, password and more on the website"), page);
+    website->setFlat(true);
+    website->setCursor(Qt::PointingHandCursor);
+    connect(website, &QPushButton::clicked, this,
+            [this] { OpenWebsite(QStringLiteral("/account")); });
+
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(8);
+    layout->addWidget(MakeSectionTitle(tr("Profile"), page));
+    layout->addLayout(picture_row);
+    layout->addSpacing(8);
+    auto* username_label = new QLabel(tr("&Username"), page);
+    username_label->setBuddy(username_edit);
+    layout->addWidget(username_label);
+    layout->addLayout(username_row);
+    layout->addWidget(MakeMuted(tr("3 to 16 characters: letters, digits, _ or -"), page));
+    layout->addSpacing(8);
+    auto* bio_label = new QLabel(tr("&Bio"), page);
+    bio_label->setBuddy(bio_edit);
+    layout->addWidget(bio_label);
+    layout->addWidget(bio_edit);
+    layout->addLayout(bio_row);
+    layout->addSpacing(8);
+    layout->addWidget(notifications_checkbox);
+    layout->addStretch(1);
+    layout->addWidget(website, 0, Qt::AlignLeft);
+    return page;
+}
+
 // ---------------------------------------------------------------------------------------------
-// Refreshers
+// State
 
-void NextendoAccountDialog::RefreshProfile() {
-#ifdef ENABLE_WEB_SERVICE
-    std::thread{[this, guard = QPointer<NextendoAccountDialog>(this)] {
-        auto profile = WebService::NextendoApi::GetProfile();
-        if (!profile.ok || !guard) {
-            return;
-        }
-        QMetaObject::invokeMethod(
-            guard.data(),
-            [this, guard, image = profile.image_base64, name = profile.name] {
-                if (!guard) {
-                    return;
-                }
-                if (!name.empty()) {
-                    name_label->setText(QString::fromStdString(name));
-                }
-                QPixmap pixmap;
-                if (!image.empty() && pixmap.loadFromData(QByteArray::fromBase64(
-                                          QByteArray::fromStdString(image)))) {
-                    avatar_label->setPixmap(pixmap);
-                }
-            },
-            Qt::QueuedConnection);
-    }}.detach();
-#endif
+void NextendoAccountDialog::OnLinkStateChanged() {
+    const bool linked = Common::NextendoAccount::IsLinked();
+    root->setCurrentIndex(linked ? 1 : 0);
+    if (!linked) {
+        avatars.clear();
+        preview = {};
+        preview_card->setVisible(false);
+        lookup_input->clear();
+        const bool waiting = controller->SignInInProgress();
+        sign_in_button->setEnabled(!waiting);
+        sign_in_button->setText(waiting ? tr("Waiting for your browser...")
+                                        : tr("Sign in with your Online account"));
+        sign_in_button->setFocus();
+    }
+    UpdateHeader();
+    UpdateFriends();
+    UpdateRequests();
+    UpdateSidebar();
+    LoadProfileFields();
 }
 
-void NextendoAccountDialog::RefreshPing() {
-#ifdef ENABLE_WEB_SERVICE
-    ping_label->setText(tr("Server: checking..."));
-    std::thread{[this, guard = QPointer<NextendoAccountDialog>(this)] {
-        const auto ms = WebService::NextendoApi::PingBackend();
-        if (!guard) {
-            return;
-        }
-        QMetaObject::invokeMethod(
-            guard.data(),
-            [this, guard, ms] {
-                if (!guard) {
-                    return;
-                }
-                ping_label->setText(ms ? tr("Server: reachable (%1 ms)").arg(*ms)
-                                       : tr("Server: unreachable"));
-            },
-            Qt::QueuedConnection);
-    }}.detach();
-#endif
-}
-
-void NextendoAccountDialog::RefreshFriends() {
-#ifdef ENABLE_WEB_SERVICE
-    std::thread{[this, guard = QPointer<NextendoAccountDialog>(this)] {
-        auto fetched = WebService::NextendoApi::GetFriends();
-        if (!guard) {
-            return;
-        }
-        QMetaObject::invokeMethod(
-            guard.data(),
-            [this, guard, list = std::move(fetched)]() mutable {
-                if (!guard) {
-                    return;
-                }
-                if (!list.ok) {
-                    status->setText(QString::fromStdString(list.error));
-                    return;
-                }
-
-                const u64 prev_friend = SelectedPid(friends_list);
-                const u64 prev_request = SelectedPid(requests_list);
-
-                // Same order as Citron: playing my game, playing, online, offline.
-                const std::string local_app_id = controller->GetLocalAppId();
-                const auto rank = [&](const WebService::NextendoApi::Friend& f) {
-                    if (f.presence_status == 0) {
-                        return 3;
-                    }
-                    if (f.app_id.empty()) {
-                        return 2;
-                    }
-                    return (!local_app_id.empty() && f.app_id == local_app_id) ? 0 : 1;
-                };
-                std::stable_sort(list.friends.begin(), list.friends.end(),
-                                 [&](const auto& a, const auto& b) {
-                                     const int ra = rank(a);
-                                     const int rb = rank(b);
-                                     return ra != rb ? ra < rb : a.name < b.name;
-                                 });
-
-                friends_list->clear();
-                for (const auto& entry : list.friends) {
-                    const QString game = controller->ResolveGameName(entry.app_id, entry.app_name);
-                    auto* item = new QListWidgetItem(
-                        IconFromBase64(QString::fromStdString(entry.image_base64)),
-                        QStringLiteral("%1  -  %2")
-                            .arg(QString::fromStdString(entry.name),
-                                 PresenceText(entry.presence_status, game)),
-                        friends_list);
-                    item->setData(PidRole, QVariant::fromValue<qulonglong>(entry.pid));
-                    item->setData(CodeRole, QString::fromStdString(entry.friend_code));
-                    item->setData(NameRole, QString::fromStdString(entry.name));
-                    if (entry.pid == prev_friend) {
-                        friends_list->setCurrentItem(item);
-                    }
-                }
-
-                requests_list->clear();
-                for (const auto& entry : list.requests) {
-                    auto* item = new QListWidgetItem(
-                        IconFromBase64(QString::fromStdString(entry.image_base64)),
-                        QString::fromStdString(entry.name), requests_list);
-                    item->setData(PidRole, QVariant::fromValue<qulonglong>(entry.pid));
-                    item->setData(NameRole, QString::fromStdString(entry.name));
-                    if (entry.pid == prev_request) {
-                        requests_list->setCurrentItem(item);
-                    }
-                }
-
-                std::vector<std::string> accepted_codes;
-                accepted_codes.reserve(list.friends.size());
-                for (const auto& entry : list.friends) {
-                    accepted_codes.push_back(entry.friend_code);
-                }
-                Common::NextendoOutgoingRequests::PruneAccepted(accepted_codes);
-
-                outgoing_list->clear();
-                for (const auto& entry : Common::NextendoOutgoingRequests::Get()) {
-                    auto* item = new QListWidgetItem(QString::fromStdString(entry.friend_code),
-                                                     outgoing_list);
-                    item->setData(CodeRole, QString::fromStdString(entry.friend_code));
-                }
-
-                ApplyFriendFilter(friend_search->text());
-                tabs->setTabText(kFriendsPage, list.requests.empty()
-                                                   ? tr("Friends")
-                                                   : tr("Friends (%1)").arg(list.requests.size()));
-                status->setText(tr("%1 friend(s), %2 request(s).")
-                                    .arg(list.friends.size())
-                                    .arg(list.requests.size()));
-            },
-            Qt::QueuedConnection);
-    }}.detach();
-#else
-    status->setText(tr("This build has no web services support."));
-#endif
-}
-
-void NextendoAccountDialog::RefreshInvites() {
-    auto* invites = controller->GameInvites();
-    const QString prev_id =
-        invites_list->currentItem() ? invites_list->currentItem()->data(InviteIdRole).toString()
-                                    : QString{};
-    invites_list->clear();
-    if (!invites) {
+void NextendoAccountDialog::ShowMessage(const QString& text, bool error) {
+    if (!message_label) {
         return;
     }
-    const s64 now = QDateTime::currentSecsSinceEpoch();
-    for (const auto& invite : invites->Pending()) {
-        const QString game = controller->ResolveGameName(fmt::format("{:016X}", invite.title_id));
-        const s64 minutes = std::max<s64>(1, (invite.expires_at - now + 59) / 60);
-        auto* item = new QListWidgetItem(
-            IconFromBase64(invites->Avatar(invite.sender_pid)),
-            tr("%1 - %2 (%3 min left)")
-                .arg(QString::fromStdString(invite.sender_name), game)
-                .arg(minutes),
-            invites_list);
-        const QString id = QString::fromStdString(invite.id);
-        item->setData(InviteIdRole, id);
-        if (id == prev_id) {
-            invites_list->setCurrentItem(item);
+    QPalette palette = message_label->palette();
+    palette.setColor(QPalette::WindowText,
+                     error ? QColor(196, 72, 62) : OnlineUi::MutedText(this->palette()));
+    message_label->setPalette(palette);
+    message_label->setText(text);
+    message_timer.start(error ? 10000 : 6000);
+}
+
+QPixmap NextendoAccountDialog::AvatarFor(const Api::Friend& person, int size) {
+    auto& cached = avatars[person.pid];
+    if (cached.version != person.avatar_version || cached.picture.isNull()) {
+        cached.version = person.avatar_version;
+        cached.picture = {};
+        if (!person.image_base64.empty()) {
+            cached.picture.loadFromData(
+                QByteArray::fromBase64(QByteArray::fromStdString(person.image_base64)));
         }
+    }
+    return OnlineUi::Avatar(cached.picture, QString::fromStdString(person.name), size, palette(),
+                            devicePixelRatioF());
+}
+
+void NextendoAccountDialog::UpdateHeader() {
+    if (!header_name) {
+        return;
+    }
+    const auto& account = controller->Account();
+    const QString name = QString::fromStdString(
+        account.username.empty() ? Common::NextendoAccount::GetUsername() : account.username);
+    header_name->setText(name);
+    header_code->setText(QString::fromStdString(Common::NextendoAccount::GetFriendCode()));
+
+    const bool playing = system.IsPoweredOn();
+    const int status = playing ? 2 : 1;
+    QPixmap avatar =
+        OnlineUi::Avatar(controller->OwnAvatar(), name, 72, palette(), devicePixelRatioF());
+    OnlineUi::AddStatusDot(avatar, status, palette());
+    header_avatar->setPixmap(avatar);
+
+    const QString text =
+        playing ? tr("Playing %1").arg(controller->ResolveGameName(controller->GetLocalAppId()))
+        : account.appear_offline ? tr("Appearing offline")
+                                 : tr("Online");
+    const QColor dot = OnlineUi::StatusColor(account.appear_offline && !playing ? 0 : status,
+                                             palette());
+    header_status->setText(QStringLiteral("<span style='color:%1'>&#9679;</span>&nbsp;%2")
+                               .arg(dot.name(), text.toHtmlEscaped()));
+}
+
+void NextendoAccountDialog::UpdateSidebar() {
+    if (!sidebar) {
+        return;
+    }
+    const int requests = controller->PendingRequests();
+    sidebar->item(kRequestsPage)
+        ->setText(requests > 0 ? tr("Requests (%1)").arg(requests) : tr("Requests"));
+    const auto& friends = controller->Friends();
+    if (friends.ok) {
+        const auto online = std::count_if(friends.friends.begin(), friends.friends.end(),
+                                          [](const Api::Friend& f) { return f.presence_status != 0; });
+        sidebar->item(kFriendsPage)
+            ->setText(online > 0 ? tr("Friends (%1 online)").arg(online) : tr("Friends"));
     }
 }
 
-void NextendoAccountDialog::RefreshHistory() {
-#ifdef ENABLE_WEB_SERVICE
-    std::thread{[this, guard = QPointer<NextendoAccountDialog>(this)] {
-        auto fetched = WebService::NextendoApi::GetHistory();
-        if (!fetched.ok || !guard) {
-            return;
+void NextendoAccountDialog::UpdateFriends() {
+    if (!friends_list) {
+        return;
+    }
+    const auto& list = controller->Friends();
+    std::vector<const Api::Friend*> sorted;
+    for (const auto& person : list.friends) {
+        sorted.push_back(&person);
+    }
+    std::sort(sorted.begin(), sorted.end(), [](const Api::Friend* a, const Api::Friend* b) {
+        if (a->presence_status != b->presence_status) {
+            return a->presence_status > b->presence_status;
         }
-        QMetaObject::invokeMethod(
-            guard.data(),
-            [this, guard, list = std::move(fetched)] {
-                if (!guard) {
-                    return;
-                }
-                const QString prev = history_list->currentItem()
-                                         ? history_list->currentItem()->data(TitleIdRole).toString()
-                                         : QString{};
-                history_list->clear();
-                for (const auto& entry : list.entries) {
-                    const QString local_name = controller->ResolveGameName(entry.title_id);
-                    const QString local_icon = controller->ResolveGameIcon(entry.title_id);
-                    const QString name = (!local_name.isEmpty() && local_name != tr("a game"))
-                                             ? local_name
-                                             : QString::fromStdString(entry.name);
-                    if (name.contains(QStringLiteral(".nca"), Qt::CaseInsensitive)) {
-                        continue;
-                    }
-                    const QString icon = !local_icon.isEmpty()
-                                             ? local_icon
-                                             : QString::fromStdString(entry.icon_base64);
-                    QString text = QStringLiteral("%1\n%2").arg(name, FormatSeconds(entry.seconds));
-                    const auto last = QDateTime::fromString(
-                        QString::fromStdString(entry.last_played), Qt::ISODate);
-                    if (last.isValid()) {
-                        text += tr(" - last played %1")
-                                    .arg(QLocale().toString(last.toLocalTime(),
-                                                            QLocale::ShortFormat));
-                    }
-                    auto* item = new QListWidgetItem(IconFromBase64(icon, 48), text, history_list);
-                    const QString title_id = QString::fromStdString(entry.title_id);
-                    item->setData(TitleIdRole, title_id);
-                    item->setData(NameRole, name);
-                    if (title_id == prev) {
-                        history_list->setCurrentItem(item);
-                    }
-                }
-            },
-            Qt::QueuedConnection);
-    }}.detach();
-#endif
-}
-
-void NextendoAccountDialog::RefreshPlayers() {
-#ifdef ENABLE_WEB_SERVICE
-    std::thread{[this, guard = QPointer<NextendoAccountDialog>(this)] {
-        auto lobby = WebService::NextendoApi::GetMyLobby();
-        auto recent = WebService::NextendoApi::GetRecentPlayers();
-
-        std::unordered_map<u64, std::string> avatars;
-        const auto fetch_avatar = [&](u64 pid) {
-            if (pid != 0 && !avatars.contains(pid)) {
-                avatars[pid] = WebService::NextendoApi::GetAvatarByPid(pid);
-            }
-        };
-        for (const auto& player : lobby.players) {
-            fetch_avatar(player.pid);
+        if (a->favorite != b->favorite) {
+            return a->favorite;
         }
-        for (const auto& player : recent) {
-            fetch_avatar(player.pid);
-        }
-        if (!guard) {
-            return;
-        }
-        QMetaObject::invokeMethod(
-            guard.data(),
-            [this, guard, lobby = std::move(lobby), recent = std::move(recent),
-             avatars = std::move(avatars)]() mutable {
-                if (!guard) {
-                    return;
-                }
-                known_player_pids.clear();
-                lobby_list->clear();
-                recent_players_list->clear();
-                lobby_state_label->setText(lobby.in_lobby ? LobbyStateLine(lobby)
-                                                          : tr("Not in a lobby."));
+        return QString::fromStdString(a->name).compare(QString::fromStdString(b->name),
+                                                       Qt::CaseInsensitive) < 0;
+    });
 
-                const auto add = [&](QListWidget* list, const auto& player, bool in_lobby) {
-                    if (player.known) {
-                        known_player_pids.insert(player.pid);
-                    }
-                    QString text = PlayerDisplayName(player);
-                    if (player.is_me) {
-                        text += tr(" (you)");
-                    } else if (player.host) {
-                        text += tr(" (host)");
-                    }
-                    const QString game = controller->ResolveGameName(player.title_id);
-                    if (!game.isEmpty() && !in_lobby) {
-                        text += QStringLiteral("  -  %1").arg(game);
-                    }
-                    auto* item = new QListWidgetItem(
-                        IconFromBase64(QString::fromStdString(avatars[player.pid])), text, list);
-                    item->setData(PidRole, QVariant::fromValue<qulonglong>(player.pid));
-                    item->setData(CodeRole, QString::fromStdString(player.friend_code));
-                    item->setData(NameRole, PlayerDisplayName(player));
-                };
-                for (const auto& player : lobby.players) {
-                    add(lobby_list, player, true);
-                }
-                for (const auto& player : recent) {
-                    add(recent_players_list, player, false);
-                }
-            },
-            Qt::QueuedConnection);
-    }}.detach();
-#endif
-}
+    const u64 selected = friends_list->currentItem()
+                             ? friends_list->currentItem()->data(PidRole).toULongLong()
+                             : 0;
+    friends_list->clear();
+    for (const Api::Friend* person : sorted) {
+        const QString game = controller->ResolveGameName(person->app_id, person->app_name);
+        QPixmap avatar = AvatarFor(*person, kFriendAvatarSize);
+        OnlineUi::AddStatusDot(avatar, person->presence_status, palette());
 
-void NextendoAccountDialog::RefreshCloudSaveTab() {
-    const std::string app_id_hex = controller->GetLocalAppId();
-    u64 running_title_id = 0;
-    if (!app_id_hex.empty()) {
-        try {
-            running_title_id = std::stoull(app_id_hex, nullptr, 16);
-        } catch (const std::exception&) {
+        auto* item = new QListWidgetItem(friends_list);
+        item->setData(PidRole, static_cast<qulonglong>(person->pid));
+        item->setData(NameRole, QString::fromStdString(person->name));
+        item->setData(CodeRole, QString::fromStdString(person->friend_code));
+        item->setData(SubtitleRole, PresenceLine(*person, game));
+        item->setData(StatusRole, person->presence_status);
+        item->setData(AvatarRole, avatar);
+        item->setToolTip(person->bio.empty() ? QString::fromStdString(person->friend_code)
+                                             : QString::fromStdString(person->bio));
+        if (person->pid == selected) {
+            friends_list->setCurrentItem(item);
         }
     }
+    ApplyFriendFilter();
+}
 
-    if (running_title_id != 0) {
-        cloud_save_picker->setEnabled(false);
-        cloud_save_download_button->setEnabled(false);
-        if (Nextendo::CompatibleTitles::Table().count(running_title_id)) {
-            cloud_save_status->setText(
-                tr("%1: the save uploads automatically when you stop this game.")
-                    .arg(controller->ResolveGameName(app_id_hex)));
+void NextendoAccountDialog::ApplyFriendFilter() {
+    if (!friends_list || !friends_empty) {
+        return;
+    }
+    const QString text = friend_search->text().trimmed();
+    const bool only_online = online_only->isChecked();
+    int visible = 0;
+    for (int i = 0; i < friends_list->count(); ++i) {
+        auto* item = friends_list->item(i);
+        const bool matches =
+            (text.isEmpty() || item->data(NameRole).toString().contains(text, Qt::CaseInsensitive) ||
+             item->data(CodeRole).toString().contains(text, Qt::CaseInsensitive)) &&
+            (!only_online || item->data(StatusRole).toInt() != 0);
+        item->setHidden(!matches);
+        visible += matches ? 1 : 0;
+    }
+
+    const auto& list = controller->Friends();
+    QString empty;
+    if (!list.ok && Common::NextendoAccount::IsLinked()) {
+        empty = list.error.empty() ? tr("Loading your friends...")
+                                   : QString::fromStdString(list.error);
+    } else if (friends_list->count() == 0) {
+        empty = tr("No friends yet. Share your friend code or find someone in Add friend.");
+    } else if (visible == 0) {
+        empty = only_online && text.isEmpty() ? tr("None of your friends are online right now.")
+                                              : tr("No friend matches \"%1\".").arg(text);
+    }
+    friends_empty->setText(empty);
+    friends_empty->setVisible(!empty.isEmpty());
+    friends_list->setVisible(visible > 0);
+}
+
+void NextendoAccountDialog::UpdateRequests() {
+    if (!incoming_list) {
+        return;
+    }
+    const auto& list = controller->Friends();
+
+    const auto add_row = [this](QListWidget* view, const Api::Friend& person, bool incoming) {
+        auto* row = new QWidget;
+        row->setObjectName(QStringLiteral("OnlineRow"));
+        row->setAttribute(Qt::WA_StyledBackground);
+        auto* avatar = new QLabel(row);
+        avatar->setFixedSize(kRowAvatarSize, kRowAvatarSize);
+        avatar->setPixmap(AvatarFor(person, kRowAvatarSize));
+        auto* name = new QLabel(QString::fromStdString(person.name), row);
+        QFont bold = name->font();
+        bold.setBold(true);
+        name->setFont(bold);
+        auto* code = MakeMuted(QString::fromStdString(person.friend_code), row);
+        auto* text = new QVBoxLayout;
+        text->setSpacing(0);
+        text->addWidget(name);
+        text->addWidget(code);
+
+        auto* layout = new QHBoxLayout(row);
+        layout->setContentsMargins(8, 6, 8, 6);
+        layout->setSpacing(12);
+        layout->addWidget(avatar);
+        layout->addLayout(text, 1);
+
+        const u64 pid = person.pid;
+        const QString who = QString::fromStdString(person.name);
+        if (incoming) {
+            auto* accept = new QPushButton(tr("Accept"), row);
+            accept->setObjectName(QStringLiteral("OnlinePrimary"));
+            auto* decline = new QPushButton(tr("Decline"), row);
+            connect(accept, &QPushButton::clicked, this, [this, pid, who, accept, decline] {
+                accept->setEnabled(false);
+                decline->setEnabled(false);
+                RunAsync([pid] { return Api::AcceptFriend(pid); },
+                         [this, who](const QString& error) {
+                             ShowMessage(error.isEmpty()
+                                             ? tr("You and %1 are now friends.").arg(who)
+                                             : error,
+                                         !error.isEmpty());
+                         });
+            });
+            connect(decline, &QPushButton::clicked, this, [this, pid, who, accept, decline] {
+                accept->setEnabled(false);
+                decline->setEnabled(false);
+                RunAsync([pid] { return Api::DeclineFriend(pid); },
+                         [this, who](const QString& error) {
+                             ShowMessage(error.isEmpty()
+                                             ? tr("Declined %1's request.").arg(who)
+                                             : error,
+                                         !error.isEmpty());
+                         });
+            });
+            layout->addWidget(decline);
+            layout->addWidget(accept);
         } else {
-            cloud_save_status->setText(tr("Stop the running game to download a cloud save."));
+            layout->addWidget(MakeMuted(tr("Waiting for an answer"), row));
         }
-        return;
-    }
 
-    const u64 previous = cloud_save_picker->currentData().toULongLong();
-    cloud_save_picker->clear();
-    for (const auto& [program_id, version] : Nextendo::CompatibleTitles::Table()) {
-        const std::string title_id_hex = fmt::format("{:016X}", program_id);
-        const QString icon_b64 = controller->ResolveGameIcon(title_id_hex);
-        if (icon_b64.isEmpty()) {
-            continue; // Not installed locally.
-        }
-        const auto it = cloud_save_has_data.find(program_id);
-        if (it == cloud_save_has_data.end()) {
-            ProbeCloudSaveAvailability(program_id);
-            continue;
-        }
-        if (!it->second) {
-            continue;
-        }
-        cloud_save_picker->addItem(IconFromBase64(icon_b64),
-                                   controller->ResolveGameName(title_id_hex),
-                                   QVariant::fromValue<qulonglong>(program_id));
-        if (program_id == previous) {
-            cloud_save_picker->setCurrentIndex(cloud_save_picker->count() - 1);
-        }
-    }
+        auto* item = new QListWidgetItem(view);
+        item->setSizeHint(QSize(0, kRowAvatarSize + 14));
+        view->setItemWidget(item, row);
+    };
 
-    const bool any = cloud_save_picker->count() > 0;
-    cloud_save_picker->setEnabled(any);
-    cloud_save_download_button->setEnabled(any);
-    if (!cloud_save_probing.empty()) {
-        cloud_save_status->setText(tr("Checking for cloud saves..."));
-    } else if (any) {
-        cloud_save_status->setText(tr("Pick a title to download its cloud save."));
-    } else {
-        cloud_save_status->setText(tr("No cloud saves found for your installed games."));
+    incoming_list->clear();
+    for (const auto& person : list.requests) {
+        add_row(incoming_list, person, true);
     }
+    sent_list->clear();
+    for (const auto& person : list.sent) {
+        add_row(sent_list, person, false);
+    }
+    incoming_list->setVisible(!list.requests.empty());
+    incoming_empty->setVisible(list.requests.empty());
+    sent_title->setVisible(!list.sent.empty());
+    sent_list->setVisible(!list.sent.empty());
 }
 
-void NextendoAccountDialog::ProbeCloudSaveAvailability(u64 title_id) {
-#ifdef ENABLE_WEB_SERVICE
-    if (cloud_save_probing.count(title_id)) {
+void NextendoAccountDialog::ShowFriendMenu(const QPoint& pos) {
+    auto* item = friends_list->itemAt(pos);
+    if (!item) {
         return;
     }
-    cloud_save_probing.insert(title_id);
-    const std::string title_id_hex = fmt::format("{:016x}", title_id);
-    std::thread{[this, title_id, title_id_hex, guard = QPointer<NextendoAccountDialog>(this)] {
-        const auto save = WebService::NextendoApi::PullSave(title_id_hex);
-        const bool has_data = save.has_value() && !save->empty();
-        if (!guard) {
+    const u64 pid = item->data(PidRole).toULongLong();
+    const QString name = item->data(NameRole).toString();
+    const QString code = item->data(CodeRole).toString();
+
+    QMenu menu(this);
+    menu.addAction(tr("View profile on the website"), this,
+                   [this, name] { OpenProfileOnWebsite(name); });
+    menu.addAction(tr("Copy friend code"), this, [this, code] {
+        QGuiApplication::clipboard()->setText(code);
+        ShowMessage(tr("Friend code copied."));
+    });
+    menu.addSeparator();
+    menu.addAction(tr("Remove friend..."), this, [this, pid, name] {
+        if (QMessageBox::question(this, tr("Remove friend"),
+                                  tr("Remove %1 from your friends?").arg(name),
+                                  QMessageBox::Yes | QMessageBox::No,
+                                  QMessageBox::No) != QMessageBox::Yes) {
             return;
         }
-        QMetaObject::invokeMethod(
-            guard.data(),
-            [this, guard, title_id, has_data] {
-                if (!guard) {
-                    return;
-                }
-                cloud_save_probing.erase(title_id);
-                cloud_save_has_data[title_id] = has_data;
-                RefreshCloudSaveTab();
-            },
-            Qt::QueuedConnection);
-    }}.detach();
-#endif
+        RunAsync([pid] { return Api::RemoveFriend(pid); },
+                 [this, name](const QString& error) {
+                     ShowMessage(error.isEmpty() ? tr("%1 was removed from your friends.").arg(name)
+                                                 : error,
+                                 !error.isEmpty());
+                 });
+    });
+    menu.exec(friends_list->viewport()->mapToGlobal(pos));
 }
 
 // ---------------------------------------------------------------------------------------------
-// Actions
+// Add friend
 
-void NextendoAccountDialog::RunAsync(std::function<std::string()> task,
-                                     std::function<void()> on_success) {
-#ifdef ENABLE_WEB_SERVICE
-    add_button->setEnabled(false);
-    status->setText(tr("Working..."));
-    std::thread{[this, work = std::move(task), success_cb = std::move(on_success),
-                 guard = QPointer<NextendoAccountDialog>(this)] {
-        const std::string result = work();
+void NextendoAccountDialog::LookupPlayer() {
+    const QString query = lookup_input->text().trimmed();
+    if (query.isEmpty() || busy_lookup) {
+        return;
+    }
+    busy_lookup = true;
+    lookup_button->setEnabled(false);
+    lookup_button->setText(tr("Searching..."));
+
+    std::thread{[text = query.toStdString(), guard = QPointer<NextendoAccountDialog>(this)] {
+        auto card = Api::LookupPlayer(text);
+        std::vector<u8> picture;
+        if (card.ok) {
+            picture = Api::GetAvatar(card.pid, card.avatar_version);
+        }
         if (!guard) {
             return;
         }
         QMetaObject::invokeMethod(
             guard.data(),
-            [this, guard, error = result, success_cb] {
+            [guard, found = std::move(card), image = ToBytes(picture)] {
                 if (!guard) {
                     return;
                 }
-                add_button->setEnabled(true);
-                if (error.empty()) {
-                    status->setText(tr("Done."));
-                    RefreshFriends();
-                    controller->RefreshFriendCache();
-                    if (success_cb) {
-                        success_cb();
-                    }
-                } else {
-                    status->setText(QString::fromStdString(error));
+                NextendoAccountDialog& d = *guard;
+                d.busy_lookup = false;
+                d.lookup_button->setEnabled(true);
+                d.lookup_button->setText(tr("Search"));
+                if (!found.ok) {
+                    d.preview_card->setVisible(false);
+                    d.ShowMessage(QString::fromStdString(found.error), true);
+                    return;
                 }
+                const QString name = QString::fromStdString(found.username);
+                d.preview_avatar->setPixmap(
+                    OnlineUi::Avatar(image, name, 64, d.palette(), d.devicePixelRatioF()));
+                d.ShowPreview(found);
             },
             Qt::QueuedConnection);
     }}.detach();
-#else
-    (void)task;
-    (void)on_success;
-#endif
 }
 
-bool NextendoAccountDialog::Confirm(const QString& title, const QString& message) {
-    return QMessageBox::question(this, title, message, QMessageBox::Yes | QMessageBox::No,
-                                 QMessageBox::Yes) == QMessageBox::Yes;
+void NextendoAccountDialog::ShowPreview(const Api::PlayerCard& card) {
+    preview = card;
+    preview_name->setText(QString::fromStdString(card.username) +
+                          (card.verified ? QStringLiteral(" ✓") : QString{}));
+    preview_code->setText(QString::fromStdString(card.friend_code));
+    preview_bio->setText(QString::fromStdString(card.bio));
+    preview_bio->setVisible(!card.bio.empty());
+
+    QString action;
+    bool enabled = false;
+    if (card.relation == "self") {
+        action = tr("That's you");
+    } else if (card.relation == "friend") {
+        action = tr("Already friends");
+    } else if (card.relation == "sent") {
+        action = tr("Request sent");
+    } else if (card.relation == "received") {
+        action = tr("Accept request");
+        enabled = true;
+    } else if (card.relation == "blocked") {
+        action = tr("Blocked");
+    } else if (!card.accepts) {
+        action = tr("Not accepting requests");
+    } else {
+        action = tr("Send friend request");
+        enabled = true;
+    }
+    preview_action->setText(action);
+    preview_action->setEnabled(enabled);
+    preview_card->setVisible(true);
 }
 
-void NextendoAccountDialog::OnAdd() {
-#ifdef ENABLE_WEB_SERVICE
-    const std::string code = friend_code_input->text().trimmed().toStdString();
-    if (code.empty()) {
-        status->setText(tr("Enter a friend code first."));
+void NextendoAccountDialog::SendRequestToPreview() {
+    if (preview.pid == 0) {
         return;
     }
-    friend_code_input->clear();
-    RunAsync([code] { return WebService::NextendoApi::AddFriendByCode(code); },
-             [this, code] {
-                 Common::NextendoOutgoingRequests::Add(code);
-                 controller->NotifyFriendRequestSent(QString::fromStdString(code));
+    const u64 pid = preview.pid;
+    const bool accepting = preview.relation == "received";
+    const QString name = QString::fromStdString(preview.username);
+    preview_action->setEnabled(false);
+    RunAsync([pid, accepting] { return accepting ? Api::AcceptFriend(pid) : Api::AddFriendByPid(pid); },
+             [this, pid, accepting, name](const QString& error) {
+                 if (!error.isEmpty()) {
+                     ShowMessage(error, true);
+                     if (preview.pid == pid) {
+                         preview_action->setEnabled(true);
+                     }
+                     return;
+                 }
+                 if (preview.pid == pid) {
+                     preview.relation = accepting ? "friend" : "sent";
+                     ShowPreview(preview);
+                 }
+                 if (accepting) {
+                     ShowMessage(tr("You and %1 are now friends.").arg(name));
+                 } else {
+                     ShowMessage(tr("Friend request sent to %1.").arg(name));
+                     controller->NotifyFriendRequestSent(name);
+                 }
              });
-#endif
 }
 
-void NextendoAccountDialog::OnAcceptRequest() {
-#ifdef ENABLE_WEB_SERVICE
-    const u64 pid = SelectedPid(requests_list);
-    if (pid == 0) {
+// ---------------------------------------------------------------------------------------------
+// Profile
+
+void NextendoAccountDialog::LoadProfileFields() {
+    if (!profile_avatar) {
         return;
     }
-    const QString name = requests_list->currentItem()->data(NameRole).toString();
-    if (!Confirm(tr("Friend Request"), tr("Accept %1's friend request?").arg(name))) {
-        return;
+    const auto& account = controller->Account();
+    const QString name = QString::fromStdString(Common::NextendoAccount::GetUsername());
+    profile_avatar->setPixmap(
+        OnlineUi::Avatar(controller->OwnAvatar(), name, 112, palette(), devicePixelRatioF()));
+    remove_picture_button->setEnabled(account.avatar_version != 0);
+
+    // Never overwrite what the user is typing.
+    if (!username_edit->hasFocus() && !username_save->isEnabled()) {
+        username_edit->setText(name);
     }
-    RunAsync([pid] { return WebService::NextendoApi::AcceptFriend(pid); });
-#endif
+    if (!bio_edit->hasFocus() && !bio_save->isEnabled()) {
+        const QSignalBlocker blocker(bio_edit);
+        bio_edit->setPlainText(QString::fromStdString(account.bio));
+    }
+    UpdateBioCounter();
+    bio_save->setEnabled(bio_edit->toPlainText().trimmed() !=
+                             QString::fromStdString(account.bio).trimmed() &&
+                         bio_counter->property("ok").toBool());
 }
 
-void NextendoAccountDialog::OnDeclineRequest() {
-#ifdef ENABLE_WEB_SERVICE
-    const u64 pid = SelectedPid(requests_list);
-    if (pid == 0) {
-        return;
-    }
-    const QString name = requests_list->currentItem()->data(NameRole).toString();
-    if (!Confirm(tr("Friend Request"), tr("Decline %1's friend request?").arg(name))) {
-        return;
-    }
-    RunAsync([pid] { return WebService::NextendoApi::DeclineFriend(pid); });
-#endif
+void NextendoAccountDialog::UpdateBioCounter() {
+    const QString text = bio_edit->toPlainText();
+    const int chars = static_cast<int>(text.toUcs4().size());
+    const int lines = static_cast<int>(text.count(QLatin1Char('\n'))) + 1;
+    const bool ok = chars <= kBioMaxChars && lines <= kBioMaxLines;
+    bio_counter->setProperty("ok", ok);
+    bio_counter->setText(lines > kBioMaxLines ? tr("%1 / %2 - 3 lines at most")
+                                                    .arg(chars)
+                                                    .arg(kBioMaxChars)
+                                              : tr("%1 / %2").arg(chars).arg(kBioMaxChars));
+    QPalette p = bio_counter->palette();
+    p.setColor(QPalette::WindowText, ok ? OnlineUi::MutedText(palette()) : QColor(196, 72, 62));
+    bio_counter->setPalette(p);
+    bio_save->setEnabled(ok && text.trimmed() !=
+                                   QString::fromStdString(controller->Account().bio).trimmed());
 }
 
-void NextendoAccountDialog::OnCancelOutgoing() {
-    auto* item = outgoing_list->currentItem();
-    if (!item) {
+void NextendoAccountDialog::SaveUsername() {
+    const QString name = username_edit->text().trimmed();
+    static const QRegularExpression valid(QStringLiteral("^[A-Za-z0-9_-]{3,16}$"));
+    if (!valid.match(name).hasMatch()) {
+        ShowMessage(tr("A username has 3 to 16 characters: letters, digits, _ or -."), true);
         return;
     }
-    // The server has no "cancel" endpoint: this only drops the local record of the request.
-    Common::NextendoOutgoingRequests::Remove(item->data(CodeRole).toString().toStdString());
-    delete outgoing_list->takeItem(outgoing_list->row(item));
-}
-
-void NextendoAccountDialog::OnRemoveFriend() {
-#ifdef ENABLE_WEB_SERVICE
-    const u64 pid = SelectedPid(friends_list);
-    if (pid == 0) {
-        return;
-    }
-    const QString name = friends_list->currentItem()->data(NameRole).toString();
-    if (!Confirm(tr("Remove Friend"), tr("Remove %1 from your friends list?").arg(name))) {
-        return;
-    }
-    RunAsync([pid] { return WebService::NextendoApi::RemoveFriend(pid); });
-#endif
-}
-
-void NextendoAccountDialog::OnAcceptInvite() {
-    auto* invites = controller->GameInvites();
-    auto* item = invites_list->currentItem();
-    if (!invites || !item) {
-        return;
-    }
-    const QString error = invites->Accept(item->data(InviteIdRole).toString());
-    if (!error.isEmpty()) {
-        status->setText(error);
-        return;
-    }
-    accept(); // Get out of the game's way while it joins.
-}
-
-void NextendoAccountDialog::OnDeclineInvite() {
-    auto* invites = controller->GameInvites();
-    auto* item = invites_list->currentItem();
-    if (!invites || !item) {
-        return;
-    }
-    invites->Decline(item->data(InviteIdRole).toString());
-}
-
-void NextendoAccountDialog::OnAddPlayer(QListWidget* view) {
-#ifdef ENABLE_WEB_SERVICE
-    auto* item = view->currentItem();
-    const u64 pid = SelectedPid(view);
-    if (!item || pid == 0 || pid == Common::NextendoAccount::GetPid()) {
-        return;
-    }
-    if (!known_player_pids.contains(pid)) {
-        status->setText(tr("This player isn't a known Nextendo account."));
-        return;
-    }
-    const std::string friend_code = item->data(CodeRole).toString().toStdString();
-    if (friend_code.empty()) {
-        status->setText(tr("This player doesn't have a friend code available."));
-        return;
-    }
-    if (!Confirm(tr("Add Friend"),
-                 tr("Send %1 a friend request?").arg(item->data(NameRole).toString()))) {
-        return;
-    }
-    RunAsync([friend_code] { return WebService::NextendoApi::AddFriendByCode(friend_code); },
-             [this, friend_code] {
-                 Common::NextendoOutgoingRequests::Add(friend_code);
-                 controller->NotifyFriendRequestSent(QString::fromStdString(friend_code));
+    username_save->setEnabled(false);
+    RunAsync([value = name.toStdString()] { return Api::SetUsername(value); },
+             [this, name](const QString& error) {
+                 if (!error.isEmpty()) {
+                     username_save->setEnabled(true);
+                     ShowMessage(error, true);
+                     return;
+                 }
+                 username_edit->clearFocus();
+                 ShowMessage(tr("Your username is now %1.").arg(name));
+                 controller->RefreshAccount();
              });
-#else
-    (void)view;
-#endif
 }
 
-void NextendoAccountDialog::OnReport(QListWidget* view) {
-    auto* item = view->currentItem();
-    const u64 pid = SelectedPid(view);
-    if (!item || pid == 0 || pid == Common::NextendoAccount::GetPid()) {
-        return;
-    }
-    if (view != friends_list && !known_player_pids.contains(pid)) {
-        status->setText(tr("This player isn't a known Nextendo account."));
-        return;
-    }
-    OpenReportDialog(pid, item->data(NameRole).toString());
+void NextendoAccountDialog::SaveBio() {
+    const QString bio = bio_edit->toPlainText().trimmed();
+    bio_save->setEnabled(false);
+    RunAsync([value = bio.toStdString()] { return Api::SetBio(value); },
+             [this](const QString& error) {
+                 if (!error.isEmpty()) {
+                     bio_save->setEnabled(true);
+                     ShowMessage(error, true);
+                     return;
+                 }
+                 bio_edit->clearFocus();
+                 ShowMessage(tr("Bio saved."));
+                 controller->RefreshAccount();
+             });
 }
 
-void NextendoAccountDialog::OpenReportDialog(u64 pid, const QString& name) {
-#ifdef ENABLE_WEB_SERVICE
-    QDialog dialog(this);
-    dialog.setWindowTitle(tr("Report %1").arg(name));
-
-    auto* reason_combo = new QComboBox(&dialog);
-    reason_combo->addItem(tr("Cheating"), QStringLiteral("cheating"));
-    reason_combo->addItem(tr("Inappropriate name"), QStringLiteral("name"));
-    reason_combo->addItem(tr("Impersonating someone else's in-game name"),
-                          QStringLiteral("name_mismatch"));
-    reason_combo->addItem(tr("Inappropriate avatar"), QStringLiteral("avatar"));
-    reason_combo->addItem(tr("Harassment"), QStringLiteral("harassment"));
-    reason_combo->addItem(tr("Griefing"), QStringLiteral("griefing"));
-    reason_combo->addItem(tr("Impersonating a Nextendo account"),
-                          QStringLiteral("impersonation"));
-    reason_combo->addItem(tr("Other"), QStringLiteral("other"));
-
-    auto* comment_edit = new QLineEdit(&dialog);
-    comment_edit->setPlaceholderText(tr("What happened? (optional)"));
-
-    auto* buttons =
-        new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    buttons->button(QDialogButtonBox::Ok)->setText(tr("Send Report"));
-    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-
-    auto* layout = new QVBoxLayout(&dialog);
-    layout->addWidget(new QLabel(tr("Reason:"), &dialog));
-    layout->addWidget(reason_combo);
-    layout->addWidget(comment_edit);
-    layout->addWidget(buttons);
-
-    if (dialog.exec() != QDialog::Accepted) {
-        return;
-    }
-
-    const std::string reason = reason_combo->currentData().toString().toStdString();
-    const std::string comment = comment_edit->text().toStdString();
-    RunAsync(
-        [pid, reason, comment] {
-            const std::string error = WebService::NextendoApi::ReportPlayer(pid, reason, comment);
-            if (error == "not_encountered") {
-                return std::string("You haven't shared a lobby with this player recently.");
-            }
-            if (error == "quota") {
-                return std::string("You've sent too many reports recently. Try again later.");
-            }
-            return error;
-        },
-        [this] { status->setText(tr("Report sent.")); });
-#else
-    (void)pid;
-    (void)name;
-#endif
-}
-
-void NextendoAccountDialog::OnQuickStart() {
-    auto* item = history_list->currentItem();
-    if (!item) {
-        return;
-    }
-    bool ok = false;
-    const u64 title_id = item->data(TitleIdRole).toString().toULongLong(&ok, 16);
-    if (!ok || title_id == 0) {
-        return;
-    }
-    if (!Confirm(tr("Quick Start"), tr("Start %1?").arg(item->data(NameRole).toString()))) {
-        return;
-    }
-    controller->QuickStart(title_id);
-    accept();
-}
-
-void NextendoAccountDialog::OnChangeAvatar() {
-#ifdef ENABLE_WEB_SERVICE
+void NextendoAccountDialog::ChoosePicture() {
     const QString path = QFileDialog::getOpenFileName(
-        this, tr("Choose a profile picture"), QString{}, tr("Images (*.png *.jpg *.jpeg)"));
+        this, tr("Choose a profile picture"), QString{},
+        tr("Images (*.png *.jpg *.jpeg *.webp *.gif)"));
     if (path.isEmpty()) {
         return;
     }
-    QImage image(path);
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    const QImage image = reader.read();
     if (image.isNull()) {
-        status->setText(tr("Couldn't read that image."));
+        ShowMessage(tr("This file isn't a picture Eden can read."), true);
         return;
     }
+
+    // Square, centered, 512 px: small to send, and the server keeps a 256 px square anyway.
     const int side = std::min(image.width(), image.height());
-    const QRect crop((image.width() - side) / 2, (image.height() - side) / 2, side, side);
     const QImage square =
-        image.copy(crop).scaled(256, 256, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        image.copy((image.width() - side) / 2, (image.height() - side) / 2, side, side)
+            .scaled(512, 512, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+            .convertToFormat(QImage::Format_RGB888);
+    QByteArray jpeg;
+    {
+        QBuffer buffer(&jpeg);
+        buffer.open(QIODevice::WriteOnly);
+        square.save(&buffer, "JPG", 90);
+    }
 
-    QByteArray jpeg_bytes;
-    QBuffer buffer(&jpeg_bytes);
-    buffer.open(QIODevice::WriteOnly);
-    square.save(&buffer, "JPG", 85);
-    const std::string image_base64 = jpeg_bytes.toBase64().toStdString();
-
-    avatar_label->setPixmap(QPixmap::fromImage(square));
-    status->setText(tr("Uploading profile picture..."));
-
-    std::thread{[this, image_base64, guard = QPointer<NextendoAccountDialog>(this)] {
-        const std::string error = WebService::NextendoApi::PushProfilePicture(image_base64);
-        if (!guard) {
-            return;
-        }
-        QMetaObject::invokeMethod(
-            guard.data(),
-            [this, guard, error] {
-                if (!guard) {
-                    return;
-                }
-                status->setText(error.empty() ? tr("Profile picture updated.")
-                                              : QString::fromStdString(error));
-            },
-            Qt::QueuedConnection);
-    }}.detach();
-#endif
+    profile_avatar->setPixmap(OnlineUi::Avatar(QPixmap::fromImage(square), QString{}, 112,
+                                               palette(), devicePixelRatioF()));
+    ShowMessage(tr("Uploading your picture..."));
+    RunAsync(
+        [bytes = std::vector<u8>(jpeg.begin(), jpeg.end())] {
+            return Api::UploadProfilePicture(bytes);
+        },
+        [this](const QString& error) {
+            if (!error.isEmpty()) {
+                ShowMessage(error, true);
+                LoadProfileFields();
+                return;
+            }
+            ShowMessage(tr("Profile picture updated."));
+            controller->RefreshAccount();
+        });
 }
 
-void NextendoAccountDialog::OnEditUsername() {
-#ifdef ENABLE_WEB_SERVICE
-    static const QRegularExpression valid_name(QStringLiteral("^[A-Za-z0-9_-]{3,16}$"));
-
-    bool ok = false;
-    const QString name =
-        QInputDialog::getText(this, tr("Change Username"),
-                              tr("3-16 characters: letters, digits, '_' or '-'"),
-                              QLineEdit::Normal, name_label->text(), &ok)
-            .trimmed();
-    if (!ok || name.isEmpty() || name == name_label->text()) {
+void NextendoAccountDialog::RemovePicture() {
+    if (QMessageBox::question(this, tr("Remove picture"),
+                              tr("Remove your profile picture? Your initials are shown instead."),
+                              QMessageBox::Yes | QMessageBox::No,
+                              QMessageBox::No) != QMessageBox::Yes) {
         return;
     }
-    if (!valid_name.match(name).hasMatch()) {
-        status->setText(tr("Invalid username."));
-        return;
-    }
+    remove_picture_button->setEnabled(false);
+    RunAsync([] { return Api::RemoveProfilePicture(); },
+             [this](const QString& error) {
+                 if (!error.isEmpty()) {
+                     remove_picture_button->setEnabled(true);
+                     ShowMessage(error, true);
+                     return;
+                 }
+                 ShowMessage(tr("Profile picture removed."));
+                 controller->RefreshAccount();
+             });
+}
 
-    status->setText(tr("Updating username..."));
-    const std::string new_name = name.toStdString();
-    std::thread{[this, new_name, guard = QPointer<NextendoAccountDialog>(this)] {
-        const std::string error = WebService::NextendoApi::SetUsername(new_name);
+// ---------------------------------------------------------------------------------------------
+// Helpers
+
+void NextendoAccountDialog::RunAsync(std::function<std::string()> task,
+                                     std::function<void(const QString& error)> done) {
+    std::thread{[work = std::move(task), then = std::move(done),
+                 guard = QPointer<NextendoAccountDialog>(this)] {
+        const std::string error = work();
         if (!guard) {
             return;
         }
         QMetaObject::invokeMethod(
             guard.data(),
-            [this, guard, error, new_name] {
+            [guard, then, error] {
                 if (!guard) {
                     return;
                 }
                 if (error.empty()) {
-                    Common::NextendoAccount::Save(Common::NextendoAccount::GetPid(), new_name,
-                                                  Common::NextendoAccount::GetFriendCode(),
-                                                  Common::NextendoAccount::GetToken());
-                    name_label->setText(QString::fromStdString(new_name));
-                    status->setText(tr("Username updated."));
-                } else {
-                    status->setText(QString::fromStdString(error));
+                    guard->controller->RefreshFriendCache();
+                }
+                if (then) {
+                    then(QString::fromStdString(error));
                 }
             },
             Qt::QueuedConnection);
     }}.detach();
-#endif
 }
 
-void NextendoAccountDialog::ApplyFriendFilter(const QString& text) {
-    for (int i = 0; i < friends_list->count(); ++i) {
-        auto* item = friends_list->item(i);
-        item->setHidden(!text.isEmpty() &&
-                        !item->data(NameRole).toString().contains(text, Qt::CaseInsensitive));
+void NextendoAccountDialog::OpenProfileOnWebsite(const QString& username) {
+    if (!username.isEmpty()) {
+        OpenWebsite(QStringLiteral("/u/") + QString::fromUtf8(QUrl::toPercentEncoding(username)));
     }
+}
+
+void NextendoAccountDialog::OpenWebsite(const QString& path) {
+    QDesktopServices::openUrl(
+        QUrl(QString::fromStdString(Api::WebsiteUrl(path.toStdString()))));
 }

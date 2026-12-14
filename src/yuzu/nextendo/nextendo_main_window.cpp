@@ -8,6 +8,8 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <memory>
 #include <string>
 #include <thread>
 
@@ -24,11 +26,13 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPainter>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QStandardItem>
 #include <QStandardItemModel>
 #include <QStatusBar>
+#include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrent>
@@ -67,6 +71,7 @@
 #include "yuzu/nextendo/nextendo_ssbu_mods.h"
 #include "yuzu/nextendo/nextendo_updater.h"
 #include "yuzu/nextendo/nextendo_toast.h"
+#include "yuzu/nextendo/nextendo_ui.h"
 #include "yuzu/nextendo/nextendo_zip.h"
 
 #ifdef ENABLE_WEB_SERVICE
@@ -84,6 +89,16 @@ constexpr u64 kSplatoon3 = Splatoon3;
 static_assert(kSplatoon3 == Nextendo::Splatoon3Bcat::TitleId);
 constexpr u64 kPokemonViolet = PokemonViolet;
 constexpr u64 kPokemonScarlet = PokemonScarlet;
+
+// The Online server serves no schedule seeds or delivery packages yet: skip every download and
+// prompt quietly.
+constexpr bool BcatSeedsAvailable() {
+#ifdef ENABLE_WEB_SERVICE
+    return WebService::NextendoApi::Features::BcatSeeds;
+#else
+    return false;
+#endif
+}
 
 bool IsNextendoPackageBcatTitle(u64 title_id) {
     return IsPackage(title_id);
@@ -147,6 +162,25 @@ void ForEachGame(QStandardItemModel* model, const Fn& fn) {
 // Setup
 
 void MainWindow::NextendoInitialize() {
+    // Builds before the move to the Online server saved the old network's addresses. Move a
+    // saved old default to the current one, once, so a deliberate custom value later is kept.
+    if (!Settings::values.nextendo_ip_migrated.GetValue()) {
+        if (Settings::values.nextendo_server_ip.GetValue() == "51.178.29.194") {
+            Settings::values.nextendo_server_ip.SetValue(
+                Settings::values.nextendo_server_ip.GetDefault());
+        }
+        if (Settings::values.nextendo_nat_ip.GetValue() == "164.132.111.120") {
+            Settings::values.nextendo_nat_ip.SetValue(Settings::values.nextendo_nat_ip.GetDefault());
+        }
+        Settings::values.nextendo_ip_migrated.SetValue(true);
+    }
+#ifdef ENABLE_WEB_SERVICE
+    // No cloud saves on the Online server yet: never sync, whatever an older build saved.
+    if (!WebService::NextendoApi::Features::CloudSaves) {
+        Settings::values.nextendo_cloud_sync_enabled.SetValue(false);
+    }
+#endif
+
     nextendo_controller = new NextendoController(*QtCommon::system, this);
     // [Nextendo] Island uploads left pending (emulator closed during or before the upload).
     Service::OLSC::NextendoIsland::RunPendingInBackground();
@@ -159,25 +193,32 @@ void MainWindow::NextendoInitialize() {
     // just attempt the 3 known title IDs; a decline ("Don't ask again") makes this a no-op.
     // The download itself compares hashes, so an up-to-date copy costs one cheap request.
     for (const u64 title_id : {kSplatoon2Eu, kSplatoon2Us, kSplatoon2Jp}) {
-        if (!NextendoByamlSkipped(title_id)) {
+        if (BcatSeedsAvailable() && !NextendoByamlSkipped(title_id)) {
             SilentlyDownloadNextendoByaml(title_id);
         }
     }
 }
 
 void MainWindow::NextendoConnectMenu() {
-    // Menu built in code (not main.ui) to keep the Nextendo port self-contained.
-    nextendo_menu = new QMenu(tr("Nex&Tendo"), this);
+    // Menu built in code (not main.ui) to keep the online area self-contained.
+    nextendo_menu = new QMenu(tr("O&nline"), this);
     ui->menubar->insertMenu(ui->menu_Help->menuAction(), nextendo_menu);
 
-    nextendo_action_open_account = nextendo_menu->addAction(tr("&Open Account Page"));
-    nextendo_action_sign_in = nextendo_menu->addAction(tr("&Sign In"));
+    nextendo_action_open_account = nextendo_menu->addAction(tr("&Open Online..."));
+    nextendo_action_sign_in = nextendo_menu->addAction(tr("&Sign In..."));
     nextendo_action_sign_out = nextendo_menu->addAction(tr("Sign &Out"));
     nextendo_menu->addSeparator();
-    nextendo_action_redirection = nextendo_menu->addAction(tr("&Enable Network Redirection"));
+    nextendo_action_redirection = nextendo_menu->addAction(tr("&Enable Online Play"));
     nextendo_action_redirection->setCheckable(true);
+    nextendo_action_redirection->setToolTip(
+        tr("Redirects the games' online services to the Online servers."));
     nextendo_action_cloud_sync = nextendo_menu->addAction(tr("Automatic &Cloud Save Sync"));
     nextendo_action_cloud_sync->setCheckable(true);
+#ifdef ENABLE_WEB_SERVICE
+    nextendo_action_cloud_sync->setVisible(WebService::NextendoApi::Features::CloudSaves);
+#else
+    nextendo_action_cloud_sync->setVisible(false);
+#endif
     nextendo_action_notifications = nextendo_menu->addAction(tr("Show Friend &Notifications"));
     nextendo_action_notifications->setCheckable(true);
     nextendo_menu->addSeparator();
@@ -186,13 +227,31 @@ void MainWindow::NextendoConnectMenu() {
     connect(nextendo_menu->addAction(tr("Check for &Updates...")), &QAction::triggered, this,
             [this] { nextendo_updater->CheckInteractive(); });
 
+    // Account entry at the right of the menu bar: picture, name and pending requests.
+    nextendo_account_button = new QToolButton(this);
+    nextendo_account_button->setObjectName(QStringLiteral("OnlineAccountButton"));
+    nextendo_account_button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    nextendo_account_button->setAutoRaise(true);
+    nextendo_account_button->setIconSize(QSize(22, 22));
+    nextendo_account_button->setCursor(Qt::PointingHandCursor);
+    nextendo_account_button->setStyleSheet(
+        QStringLiteral("#OnlineAccountButton { padding: 1px 8px 1px 4px; border-radius: 6px; }"));
+    ui->menubar->setCornerWidget(nextendo_account_button, Qt::TopRightCorner);
+    connect(nextendo_account_button, &QToolButton::clicked, this, [this] {
+        NextendoOpenAccountPage(Common::NextendoAccount::IsLinked() &&
+                                        nextendo_controller->PendingRequests() > 0
+                                    ? NextendoAccountDialog::kRequestsPage
+                                    : NextendoAccountDialog::kHomePage);
+    });
+
     const auto refresh_link_state = [this] {
         const bool linked = Common::NextendoAccount::IsLinked();
         nextendo_action_sign_in->setEnabled(!linked);
         nextendo_action_sign_out->setEnabled(linked);
+        NextendoUpdateAccountButton();
     };
     refresh_link_state();
-    // Refreshed every time the menu opens: values may have changed elsewhere (account dialog).
+    // Refreshed every time the menu opens: values may have changed elsewhere (Online window).
     connect(nextendo_menu, &QMenu::aboutToShow, this, [this, refresh_link_state] {
         refresh_link_state();
         nextendo_action_redirection->setChecked(Settings::values.enable_nextendo.GetValue());
@@ -206,18 +265,13 @@ void MainWindow::NextendoConnectMenu() {
     nextendo_action_notifications->setChecked(
         UISettings::values.nextendo_notifications_enabled.GetValue());
 
-    connect(nextendo_action_open_account, &QAction::triggered, this, [this] {
-        if (!Common::NextendoAccount::IsLinked()) {
-            nextendo_controller->SignIn();
-            return;
-        }
-        NextendoOpenAccountPage(NextendoAccountDialog::kHomePage);
-    });
-    connect(nextendo_action_sign_in, &QAction::triggered, nextendo_controller,
-            &NextendoController::SignIn);
+    connect(nextendo_action_open_account, &QAction::triggered, this,
+            [this] { NextendoOpenAccountPage(NextendoAccountDialog::kHomePage); });
+    connect(nextendo_action_sign_in, &QAction::triggered, this,
+            [this] { NextendoOpenAccountPage(NextendoAccountDialog::kHomePage); });
     connect(nextendo_action_sign_out, &QAction::triggered, this, [this] {
-        if (QMessageBox::question(this, tr("Nextendo Network"),
-                                  tr("Sign out of Nextendo Network?")) == QMessageBox::Yes) {
+        if (QMessageBox::question(this, tr("Online"),
+                                  tr("Sign out of your Online account?")) == QMessageBox::Yes) {
             nextendo_controller->SignOut();
         }
     });
@@ -227,8 +281,7 @@ void MainWindow::NextendoConnectMenu() {
         Settings::values.enable_nextendo.SetValue(checked);
         OnSaveConfig();
         if (emulation_running) {
-            statusBar()->showMessage(tr("Restart the game for the redirection change to apply."),
-                                     8000);
+            statusBar()->showMessage(tr("Restart the game for this change to apply."), 8000);
         }
     });
     connect(nextendo_action_cloud_sync, &QAction::toggled, this, [this](bool checked) {
@@ -240,14 +293,27 @@ void MainWindow::NextendoConnectMenu() {
         OnSaveConfig();
     });
 
-    connect(nextendo_controller, &NextendoController::AccountLinked, this, refresh_link_state);
+    connect(nextendo_controller, &NextendoController::AccountLinked, this, [this,
+                                                                            refresh_link_state] {
+        refresh_link_state();
+        nextendo_last_presence_key.clear(); // publish presence right away
+        nextendo_presence_timer.start();
+    });
     connect(nextendo_controller, &NextendoController::AccountUnlinked, this, refresh_link_state);
+    connect(nextendo_controller, &NextendoController::AccountUpdated, this,
+            [this] { NextendoUpdateAccountButton(); });
+    connect(nextendo_controller, &NextendoController::FriendsUpdated, this,
+            [this] { NextendoUpdateAccountButton(); });
 
-    // The OS may report success without a browser ever appearing: give a manual fallback.
+    // The OS may report success without a browser ever appearing: give a manual fallback. The
+    // Online window shows the same link itself when it is open.
     connect(nextendo_controller, &NextendoController::SignInUrlReady, this, [this](QString url) {
+        if (nextendo_account_dialog_instance) {
+            return;
+        }
         if (!nextendo_signin_dialog) {
             nextendo_signin_dialog = new QDialog(this);
-            nextendo_signin_dialog->setWindowTitle(tr("Sign in to Nextendo"));
+            nextendo_signin_dialog->setWindowTitle(tr("Sign in with your Online account"));
             auto* layout = new QVBoxLayout(nextendo_signin_dialog);
             auto* label = new QLabel(tr("Finish signing in in your browser, then come back here.\n"
                                         "If nothing opened, copy this link into any browser:"));
@@ -298,43 +364,57 @@ void MainWindow::NextendoConnectMenu() {
                 }
                 statusBar()->showMessage(message, 8000);
                 // The status bar is often hidden in Eden: also surface it as a notification,
-                // unless the account page is open (it shows the message itself).
+                // unless the Online window is open (it shows the message itself).
                 if (!nextendo_account_dialog_instance) {
-                    nextendo_toast->Show(tr("Nextendo Network"), message,
-                                         NextendoToast::Kind::Info);
+                    nextendo_toast->Show(tr("Online"), message, NextendoToast::Kind::Info);
                 }
             });
 
     // Notifications.
+    const auto toast_avatar = [this](const QString& name, const QString& avatar_base64,
+                                     int status) {
+        QPixmap avatar = OnlineUi::Avatar(QByteArray::fromBase64(avatar_base64.toLatin1()), name,
+                                          40, palette(), devicePixelRatioF());
+        if (status >= 0) {
+            OnlineUi::AddStatusDot(avatar, status, palette());
+        }
+        return avatar;
+    };
     connect(nextendo_controller, &NextendoController::FriendCameOnline, this,
-            [this](u64, const QString& name, const QString& game_name, const QString&) {
+            [this, toast_avatar](u64, const QString& name, const QString& game_name,
+                                 const QString& avatar) {
                 nextendo_toast->Show(name,
                                      game_name.isEmpty() ? tr("is now online")
                                                          : tr("is now playing %1").arg(game_name),
-                                     NextendoToast::Kind::Online);
+                                     NextendoToast::Kind::Online,
+                                     toast_avatar(name, avatar, game_name.isEmpty() ? 1 : 2));
             });
     connect(nextendo_controller, &NextendoController::FriendWentOffline, this,
-            [this](u64, const QString& name, const QString&) {
-                nextendo_toast->Show(name, tr("is now offline"), NextendoToast::Kind::Offline);
+            [this, toast_avatar](u64, const QString& name, const QString& avatar) {
+                nextendo_toast->Show(name, tr("is now offline"), NextendoToast::Kind::Offline,
+                                     toast_avatar(name, avatar, 0));
             });
     connect(nextendo_controller, &NextendoController::FriendRequestReceived, this,
-            [this](u64, const QString& name, const QString&) {
+            [this, toast_avatar](u64, const QString& name, const QString& avatar) {
                 nextendo_toast->Show(name, tr("sent you a friend request"),
-                                     NextendoToast::Kind::Request);
+                                     NextendoToast::Kind::Request, toast_avatar(name, avatar, -1));
                 statusBar()->showMessage(tr("%1 sent you a friend request").arg(name), 8000);
             });
     connect(nextendo_controller, &NextendoController::FriendRequestSent, this,
-            [this](const QString& friend_code) {
-                nextendo_toast->Show(tr("Friend Request Sent!"), friend_code,
+            [this](const QString& who) {
+                nextendo_toast->Show(tr("Friend request sent"), who,
                                      NextendoToast::Kind::RequestSent);
             });
     connect(nextendo_toast, &NextendoToast::clicked, this, [this](NextendoToast::Kind kind) {
-        if (Common::NextendoAccount::IsLinked() && kind == NextendoToast::Kind::Request) {
+        if (kind == NextendoToast::Kind::Request) {
+            NextendoOpenAccountPage(NextendoAccountDialog::kRequestsPage);
+        } else if (kind == NextendoToast::Kind::Online || kind == NextendoToast::Kind::Offline) {
             NextendoOpenAccountPage(NextendoAccountDialog::kFriendsPage);
         }
     });
 
-    // Game invitations: only those for the game running right now pop up.
+    // Game invitations: only those for the game running right now pop up. The Online server has
+    // none yet (Features::GameInvitations), so these never fire for now.
     auto* game_invites = nextendo_controller->GameInvites();
     connect(game_invites, &NextendoGameInvites::Received, this,
             [this](const QString& id, const QString& name, u64) {
@@ -349,11 +429,11 @@ void MainWindow::NextendoConnectMenu() {
                     game_invites->Decline(id);
                 } else if (const QString error = game_invites->Accept(id); !error.isEmpty()) {
                     statusBar()->showMessage(error, 8000);
-                    nextendo_toast->Show(tr("Nextendo Network"), error, NextendoToast::Kind::Info);
+                    nextendo_toast->Show(tr("Online"), error, NextendoToast::Kind::Info);
                 }
             });
 
-    // Quick Start (Recently Played page).
+    // Quick Start.
     connect(nextendo_controller, &NextendoController::QuickStartRequested, this,
             [this](u64 title_id) {
                 const QString path = NextendoGamePath(title_id);
@@ -370,34 +450,29 @@ void MainWindow::NextendoConnectMenu() {
                 BootGameFromList(path, StartGameType::Normal);
             });
 
-    // Presence: pushed every 5 s when it changed (or periodically to keep the server TTL alive).
+    // Presence: 1 while signed in with no game, 2 with the title while one runs. Sent when it
+    // changes (checked every 5 s) and every 60 s to keep the server's 2-minute report alive.
     nextendo_presence_timer.setInterval(5000);
     connect(&nextendo_presence_timer, &QTimer::timeout, this, [this] {
 #ifdef ENABLE_WEB_SERVICE
         if (!Common::NextendoAccount::IsLinked()) {
+            nextendo_last_presence_key.clear();
             return;
         }
-        const std::string app_id =
-            emulation_running ? fmt::format("{:016X}", nextendo_playtime_program_id)
-                              : std::string{};
-        const std::string app_name = emulation_running ? nextendo_game_name : std::string{};
-        const bool app_id_changed = app_id != nextendo_last_pushed_app_id;
-
-        s32 status = 0;
-        std::string app_field;
-        const bool have_update =
-            Common::NextendoFriends::TakeLocalPresenceForPublish(status, app_field);
-        if (!have_update && !app_id_changed) {
+        const bool playing = emulation_running && nextendo_playtime_program_id != 0;
+        const s32 status = playing ? 2 : 1;
+        const std::string title_id =
+            playing ? fmt::format("{:016X}", nextendo_playtime_program_id) : std::string{};
+        const std::string game = playing ? nextendo_game_name : std::string{};
+        const std::string key = fmt::format("{}:{}:{}", status, title_id, game);
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (key == nextendo_last_presence_key && now - nextendo_last_presence_ms < 60000) {
             return;
         }
-        if (!have_update) {
-            status = Common::NextendoFriends::GetLocalStatus();
-            app_field = Common::NextendoFriends::GetLocalAppField();
-        }
-
-        nextendo_last_pushed_app_id = app_id;
-        std::thread{[status, app_field, app_id, app_name] {
-            WebService::NextendoApi::PushPresence(status, app_field, app_id, app_name);
+        nextendo_last_presence_key = key;
+        nextendo_last_presence_ms = now;
+        std::thread{[status, title_id, game] {
+            WebService::NextendoApi::PushPresence(status, title_id, game);
         }}.detach();
 #endif
     });
@@ -405,7 +480,7 @@ void MainWindow::NextendoConnectMenu() {
 
     // BCAT: once the game list knows what is installed, fetch missing schedules/packages.
     connect(game_list, &GameList::PopulatingCompleted, this, [this] {
-        if (nextendo_bcat_autodownload_done) {
+        if (nextendo_bcat_autodownload_done || !BcatSeedsAvailable()) {
             return;
         }
         nextendo_bcat_autodownload_done = true;
@@ -413,7 +488,7 @@ void MainWindow::NextendoConnectMenu() {
             const u64 title_id = game->data(GameListItemPath::ProgramIdRole).toULongLong();
             if (title_id != 0 && NextendoByamlRequired(title_id) &&
                 !NextendoByamlInstalled(title_id) && !NextendoByamlSkipped(title_id)) {
-                LOG_INFO(Frontend, "Nextendo BCAT: auto-downloading for {:016X}", title_id);
+                LOG_INFO(Frontend, "Online BCAT: auto-downloading for {:016X}", title_id);
                 SilentlyDownloadNextendoByaml(title_id);
             }
         });
@@ -424,21 +499,63 @@ void MainWindow::NextendoConnectMenu() {
             &MainWindow::NextendoInstallSsbuMods);
 }
 
-void MainWindow::NextendoOpenAccountPage(int page) {
-    if (!Common::NextendoAccount::IsLinked()) {
-        nextendo_controller->SignIn();
+void MainWindow::NextendoUpdateAccountButton() {
+    if (!nextendo_account_button) {
         return;
     }
+    const bool linked = Common::NextendoAccount::IsLinked();
+    const auto& account = nextendo_controller->Account();
+    const QString name = QString::fromStdString(
+        account.username.empty() ? Common::NextendoAccount::GetUsername() : account.username);
+    const int requests = linked ? nextendo_controller->PendingRequests() : 0;
+
+    const qreal dpr = devicePixelRatioF();
+    QPixmap icon = OnlineUi::Avatar(nextendo_controller->OwnAvatar(), linked ? name : QString{},
+                                    22, palette(), dpr);
+    if (linked) {
+        OnlineUi::AddStatusDot(icon, emulation_running ? 2 : 1, palette());
+    }
+    if (requests > 0) {
+        // A small count badge in the highlight color, top-right of the picture.
+        QPainter painter(&icon);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const qreal side = icon.width() * 0.5;
+        const QRectF badge(icon.width() - side, 0, side, side);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(palette().color(QPalette::Highlight));
+        painter.drawEllipse(badge);
+        QFont font = painter.font();
+        font.setBold(true);
+        font.setPixelSize(qMax(6, static_cast<int>(side * 0.7)));
+        painter.setFont(font);
+        painter.setPen(palette().color(QPalette::HighlightedText));
+        painter.drawText(badge, Qt::AlignCenter,
+                         requests > 9 ? QStringLiteral("9+") : QString::number(requests));
+    }
+    nextendo_account_button->setIcon(QIcon(icon));
+    nextendo_account_button->setText(linked ? name : tr("Sign in"));
+    nextendo_account_button->setToolTip(
+        !linked        ? tr("Sign in with your Online account")
+        : requests > 0 ? tr("%n friend request(s) waiting", nullptr, requests)
+                       : tr("Open Online"));
+}
+
+void MainWindow::NextendoOpenAccountPage(int page) {
     if (nextendo_account_dialog_instance) {
+        nextendo_account_dialog_instance->ShowPage(page);
+        nextendo_account_dialog_instance->show();
         nextendo_account_dialog_instance->raise();
         nextendo_account_dialog_instance->activateWindow();
         return;
     }
-    NextendoAccountDialog dialog(nextendo_controller, *QtCommon::system, this, page);
-    nextendo_account_dialog_instance = &dialog;
-    dialog.exec();
-    nextendo_account_dialog_instance = nullptr;
-    OnSaveConfig(); // cloud sync / notification toggles live in the dialog too
+    auto* dialog = new NextendoAccountDialog(nextendo_controller, *QtCommon::system, this, page);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    nextendo_account_dialog_instance = dialog;
+    connect(dialog, &QObject::destroyed, this, [this] {
+        nextendo_account_dialog_instance = nullptr;
+        OnSaveConfig(); // the notification toggle lives in the window too
+    });
+    dialog->show();
 }
 
 QString MainWindow::NextendoGamePath(u64 title_id) const {
@@ -538,11 +655,14 @@ bool MainWindow::NextendoBeforeBoot(u64 title_id) {
     }
 
     OfferNextendoByamlDownload(title_id);
-    if (Settings::values.nextendo_cloud_sync_enabled.GetValue()) {
+#ifdef ENABLE_WEB_SERVICE
+    if (WebService::NextendoApi::Features::CloudSaves &&
+        Settings::values.nextendo_cloud_sync_enabled.GetValue()) {
         // The save directory lookup goes through the system's filesystem.
         QtCommon::system->SetFilesystem(QtCommon::vfs);
         Nextendo::SaveSync::Pull(*QtCommon::system, title_id);
     }
+#endif
     return true;
 }
 
@@ -629,6 +749,7 @@ void MainWindow::NextendoOnGameBooted(const std::string& title_name) {
 void MainWindow::NextendoOnStartGame() {
     nextendo_playtime_program_id = QtCommon::system->GetApplicationProcessProgramID();
     Common::NextendoFriends::SetLocalStatus(Common::NextendoFriends::PresenceOnlinePlay);
+    NextendoUpdateAccountButton();
 }
 
 void MainWindow::NextendoOnEmulationStopped() {
@@ -642,7 +763,8 @@ void MainWindow::NextendoOnEmulationStopped() {
     WebService::NplnPatchCatalog::EndGame();
 
     // emu_thread has fully exited here: no more concurrent guest access to the save data.
-    if (Settings::values.nextendo_cloud_sync_enabled.GetValue() && nextendo_title_id != 0) {
+    if (WebService::NextendoApi::Features::CloudSaves &&
+        Settings::values.nextendo_cloud_sync_enabled.GetValue() && nextendo_title_id != 0) {
         auto save_zip = Nextendo::SaveSync::CaptureForPush(*QtCommon::system, nextendo_title_id);
         if (!save_zip.empty()) {
             std::thread{[title_id = nextendo_title_id, zip = std::move(save_zip)]() mutable {
@@ -661,10 +783,24 @@ void MainWindow::NextendoOnEmulationStopped() {
     nextendo_playtime_program_id = 0;
     nextendo_game_name.clear();
     nextendo_game_icon_base64.clear();
+    NextendoUpdateAccountButton();
 }
 
 void MainWindow::NextendoOnClose() {
     nextendo_main_window_closing = true;
+#ifdef ENABLE_WEB_SERVICE
+    // Tell friends at once that this player left, waiting 2 seconds at most for the server.
+    nextendo_presence_timer.stop();
+    if (Common::NextendoAccount::IsLinked()) {
+        auto done = std::make_shared<std::promise<void>>();
+        auto finished = done->get_future();
+        std::thread{[done] {
+            WebService::NextendoApi::PushPresence(0, {}, {});
+            done->set_value();
+        }}.detach();
+        finished.wait_for(std::chrono::seconds(2));
+    }
+#endif
 }
 
 void MainWindow::NextendoAfterShutdownOnClose() {
@@ -674,6 +810,9 @@ void MainWindow::NextendoAfterShutdownOnClose() {
 
 void MainWindow::SyncNextendoHistory() {
 #ifdef ENABLE_WEB_SERVICE
+    if (!WebService::NextendoApi::Features::PlayHistory) {
+        return;
+    }
     const bool linked = Common::NextendoAccount::IsLinked();
     const u64 program_id = nextendo_playtime_program_id;
     if (!linked || program_id == 0) {
@@ -839,9 +978,9 @@ void MainWindow::RunNextendoByamlDownloadWithProgress(u64 title_id) {
     progress.close();
 
     if (future.result()) {
-        QMessageBox::information(this, tr("Nextendo Network"), tr("Online data installed."));
+        QMessageBox::information(this, tr("Online"), tr("Online data installed."));
     } else {
-        QMessageBox::warning(this, tr("Nextendo Network"),
+        QMessageBox::warning(this, tr("Online"),
                              tr("Failed to download the online data. You can try again later "
                                 "via right-click on the game."));
     }
@@ -852,7 +991,7 @@ void MainWindow::RunNextendoByamlDownloadWithProgress(u64 title_id) {
 
 void MainWindow::NextendoByamlDownloadFromMenu(u64 title_id) {
     if (title_id == kSplatoon3 && QtCommon::system->IsPoweredOn()) {
-        QMessageBox::information(this, tr("Nextendo BCAT"),
+        QMessageBox::information(this, tr("Online Data"),
                                  tr("Close the running game before updating Splatoon 3 BCAT."));
         return;
     }
@@ -914,10 +1053,10 @@ void MainWindow::NextendoRunNatTest() {
     QString nextendo_line;
     if (result.nextendo == Nextendo::NatTest::NextendoReach::Reachable) {
         nextendo_line = result.nextendo_consistent_port
-                            ? tr("Nextendo NAT servers: reachable, consistent port.")
-                            : tr("Nextendo NAT servers: reachable.");
+                            ? tr("Online NAT servers: reachable, consistent port.")
+                            : tr("Online NAT servers: reachable.");
     } else {
-        nextendo_line = tr("Nextendo NAT servers: not reachable over UDP. Check the network "
+        nextendo_line = tr("Online NAT servers: not reachable over UDP. Check the network "
                            "interface in Configure > Network (not a VPN adapter).");
     }
 
@@ -1019,6 +1158,9 @@ void MainWindow::NextendoInstallSsbuMods(u64 title_id) {
 
 void MainWindow::SilentlyDownloadNextendoByaml(u64 title_id) {
 #ifdef ENABLE_WEB_SERVICE
+    if (!BcatSeedsAvailable()) {
+        return;
+    }
     // Splatoon 3 is refreshed synchronously before boot; a detached install could otherwise
     // replace its cache after the game has already opened it.
     if (title_id == kSplatoon3) {
@@ -1038,6 +1180,9 @@ void MainWindow::SilentlyDownloadNextendoByaml(u64 title_id) {
 
 void MainWindow::OfferNextendoByamlDownload(u64 title_id) {
 #ifdef ENABLE_WEB_SERVICE
+    if (!BcatSeedsAvailable()) {
+        return;
+    }
     if (title_id == kSplatoon3 && QtCommon::system->IsPoweredOn()) {
         LOG_WARNING(Frontend,
                     "Nextendo BCAT: close the running game to refresh Splatoon 3 safely");
@@ -1059,11 +1204,11 @@ void MainWindow::OfferNextendoByamlDownload(u64 title_id) {
     }
 
     QMessageBox ask(this);
-    ask.setWindowTitle(tr("Nextendo Network"));
-    ask.setText(tr("This game needs the online schedule (Nextendo Network)."));
+    ask.setWindowTitle(tr("Online"));
+    ask.setText(tr("This game needs its online schedule."));
     ask.setInformativeText(
         tr("This file (stage/mode/festival schedules) is required to play online and is NOT "
-           "included with the emulator. It can be downloaded from Nextendo Network servers and "
+           "included with the emulator. It can be downloaded from the Online servers and "
            "installed automatically.\n\nWithout it, the game stays stuck \"offline\". "
            "(Re-downloadable later via right-click on the game.)"));
     QPushButton* yes_button = ask.addButton(tr("Yes, download"), QMessageBox::AcceptRole);

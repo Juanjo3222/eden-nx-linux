@@ -833,7 +833,7 @@ void WebBrowser::ExecuteShare() {
         share_post_result = static_cast<u32>(std::strtoul(env, nullptr, 10));
     }
     // The game keeps these in its ShareId (service name: 15 chars max, post id: 255 max).
-    share_post_service_name = "Nextendo";
+    share_post_service_name = "Online";
     share_post_id = Common::FS::PathToUTF8String(image_path.stem()).substr(0, 255);
     LOG_INFO(Service_AM, "[Nextendo][Share] Posted {} ({} bytes) for {}; answering exit reason {}",
              Common::FS::PathToUTF8String(image_path.filename()), png.size(), title_id_hex,

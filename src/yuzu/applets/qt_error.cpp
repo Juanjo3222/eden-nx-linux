@@ -52,7 +52,7 @@ QString NextendoGateHint(Result error) {
         if (status.reason.empty()) {
             return {};
         }
-        text = QtErrorDisplay::tr("Nextendo refused the connection (%1).")
+        text = QtErrorDisplay::tr("The Online server refused the connection (%1).")
                    .arg(QString::fromStdString(status.reason));
     }
     return QStringLiteral("\n\n%1").arg(text.trimmed());

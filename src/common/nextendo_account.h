@@ -5,6 +5,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include "common/common_types.h"
 
 namespace Common::NextendoAccount {
@@ -28,6 +29,7 @@ u64 GetGeneration();
 void Save(u64 pid, std::string_view username, std::string_view friend_code,
           std::string_view token);
 void Clear();
+bool ClearIfTokenMatches(std::string_view token);
 
 // Mirrors the link state onto the guest SD card (sdmc_root/config/nextendo/session.txt) so
 // homebrew can read its signed-in identity with a plain fopen(), no BAAS id_token needed.

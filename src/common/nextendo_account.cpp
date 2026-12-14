@@ -101,6 +101,17 @@ void WriteFile() {
     void(FS::WriteStringToFile(FilePath(), FS::FileType::TextFile, contents));
 }
 
+// Caller holds g_mutex.
+void ClearLocked() {
+    g_loaded = true;
+    g_pid = 0;
+    g_username.clear();
+    g_friend_code.clear();
+    g_token.clear();
+    ++g_generation;
+    void(FS::RemoveFile(FilePath()));
+}
+
 } // Anonymous namespace
 
 bool IsLinked() {
@@ -153,13 +164,17 @@ void Save(u64 pid, std::string_view username, std::string_view friend_code,
 
 void Clear() {
     std::lock_guard lock{g_mutex};
-    g_loaded = true;
-    g_pid = 0;
-    g_username.clear();
-    g_friend_code.clear();
-    g_token.clear();
-    ++g_generation;
-    void(FS::RemoveFile(FilePath()));
+    ClearLocked();
+}
+
+bool ClearIfTokenMatches(std::string_view token) {
+    std::lock_guard lock{g_mutex};
+    EnsureLoaded();
+    if (token.empty() || g_token != token) {
+        return false;
+    }
+    ClearLocked();
+    return true;
 }
 
 void WriteGuestBridge(const std::filesystem::path& sdmc_root) {
@@ -168,7 +183,8 @@ void WriteGuestBridge(const std::filesystem::path& sdmc_root) {
 
     u64 pid = g_pid;
     std::string username = g_username;
-    std::string token = g_token;
+    // The web API bearer belongs to the desktop client. Give the guest identity only.
+    std::string token;
 
     // A second local instance has no account to mirror -- there is only one browser sign-in per
     // machine -- so fall back to the same test-PID sources acc's GetEffectivePid() already
