@@ -35,11 +35,13 @@ NextendoToast::NextendoToast(QWidget* parent) : QFrame(parent) {
     avatar_label->hide();
 
     title_label = new QLabel(this);
+    title_label->setTextFormat(Qt::PlainText);
     QFont bold = title_label->font();
     bold.setBold(true);
     title_label->setFont(bold);
     title_label->setWordWrap(true);
     detail_label = new QLabel(this);
+    detail_label->setTextFormat(Qt::PlainText);
     detail_label->setWordWrap(true);
 
     accept_button = new QPushButton(tr("Accept"), this);

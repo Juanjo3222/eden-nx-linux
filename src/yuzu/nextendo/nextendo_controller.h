@@ -115,6 +115,7 @@ private:
     WebService::NextendoApi::FriendList friends;
     QPixmap own_avatar;
     s64 own_avatar_version = -1;
+    s64 own_avatar_loading_version = -1;
 
     NextendoGameInvites* game_invites = nullptr;
 };

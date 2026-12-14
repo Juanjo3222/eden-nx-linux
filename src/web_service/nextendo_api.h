@@ -156,7 +156,7 @@ struct FriendList {
 
 // Friends, incoming and sent requests. Fills image_base64 from the avatar cache (fetching what is
 // missing or outdated), so the first call after a change may take a little longer.
-FriendList GetFriends(bool with_avatars = true);
+FriendList GetFriends();
 
 // All return an empty string on success, else a message fit to show the user.
 std::string AddFriendByCode(const std::string& friend_code);
@@ -224,9 +224,7 @@ std::vector<LobbyPlayer> GetRecentPlayers();
 // (refetched after a few minutes). Empty when the player has none.
 std::vector<u8> GetAvatar(u64 pid, s64 avatar_version);
 // Same, as base64 (what older callers expect).
-std::string GetAvatarByPid(u64 pid, s64 avatar_version = -1);
-// The picture cached for pid if any version of it is in memory; no request.
-std::optional<std::vector<u8>> CachedAvatar(u64 pid);
+std::string GetAvatarByPid(u64 pid);
 
 // Public display name of any player; empty on failure.
 std::string GetNameByPid(u64 pid);
@@ -236,8 +234,9 @@ std::string ReportPlayer(u64 pid, const std::string& reason, const std::string& 
 
 // Tells the server what this player is doing: 0 offline (sign out / exit), 1 emulator open,
 // 2 playing title_id (16 hex digits) named game. Reports expire after 2 minutes: refresh about
-// every 60 s. Best effort.
-void PushPresence(s32 status, const std::string& title_id, const std::string& game);
+// every 60 s. The previous service's app_field is reserved for caller compatibility.
+void PushPresence(s32 status, const std::string& app_field, const std::string& title_id,
+                  const std::string& game);
 
 // Not offered by the server yet (Features::BcatSeeds): empty at once.
 std::vector<u8> DownloadBcatSeed(const std::string& title_id_hex);

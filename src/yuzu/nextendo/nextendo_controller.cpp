@@ -247,6 +247,7 @@ void NextendoController::ResetState() {
     friends = {};
     own_avatar = {};
     own_avatar_version = -1;
+    own_avatar_loading_version = -1;
 }
 
 void NextendoController::SignOut() {
@@ -397,30 +398,39 @@ void NextendoController::RefreshAccount() {
 
 void NextendoController::LoadOwnAvatar(u64 pid, s64 avatar_version) {
 #ifdef ENABLE_WEB_SERVICE
-    own_avatar_version = avatar_version;
     if (avatar_version == 0) {
+        own_avatar_version = 0;
+        own_avatar_loading_version = -1;
         own_avatar = {};
         emit AccountUpdated();
         return;
     }
+    if (own_avatar_loading_version == avatar_version) {
+        return;
+    }
+    own_avatar_loading_version = avatar_version;
     std::thread{[pid, avatar_version, guard = QPointer<NextendoController>(this)] {
         const auto bytes = WebService::NextendoApi::GetAvatar(pid, avatar_version);
-        if (bytes.empty() || !guard) {
+        if (!guard) {
             return;
         }
-        QByteArray image(reinterpret_cast<const char*>(bytes.data()),
-                         static_cast<qsizetype>(bytes.size()));
+        const QByteArray image = bytes.empty()
+                                     ? QByteArray{}
+                                     : QByteArray(reinterpret_cast<const char*>(bytes.data()),
+                                                  static_cast<qsizetype>(bytes.size()));
         QMetaObject::invokeMethod(
             guard.data(),
             [guard, pid, avatar_version, image] {
                 if (!guard || Common::NextendoAccount::GetPid() != pid ||
-                    guard->own_avatar_version != avatar_version) {
+                    guard->own_avatar_loading_version != avatar_version) {
                     return;
                 }
+                guard->own_avatar_loading_version = -1;
                 QPixmap pixmap;
-                if (!pixmap.loadFromData(image)) {
+                if (image.isEmpty() || !pixmap.loadFromData(image)) {
                     return;
                 }
+                guard->own_avatar_version = avatar_version;
                 guard->own_avatar = pixmap;
                 // The games show the Switch profile picture: keep it the same as the account's.
                 const auto uuid = guard->system.GetProfileManager().GetLastOpenedUser();

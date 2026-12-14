@@ -882,7 +882,7 @@ void FillAvatars(std::vector<Friend>& people) {
 
 } // Anonymous namespace
 
-FriendList GetFriends(bool with_avatars) {
+FriendList GetFriends() {
     FriendList out;
 
     const std::string token = Common::NextendoAccount::GetToken();
@@ -929,11 +929,9 @@ FriendList GetFriends(bool with_avatars) {
         return out;
     }
 
-    if (with_avatars) {
-        FillAvatars(out.friends);
-        FillAvatars(out.requests);
-        FillAvatars(out.sent);
-    }
+    FillAvatars(out.friends);
+    FillAvatars(out.requests);
+    FillAvatars(out.sent);
     return out;
 }
 
@@ -1061,7 +1059,9 @@ std::vector<u8> GetAvatar(u64 pid, s64 avatar_version) {
             if (fresh) {
                 return entry.bytes;
             }
-            stale = entry.bytes;
+            if (avatar_version < 0) {
+                stale = entry.bytes;
+            }
         }
     }
 
@@ -1078,22 +1078,15 @@ std::vector<u8> GetAvatar(u64 pid, s64 avatar_version) {
     return entry.bytes;
 }
 
-std::string GetAvatarByPid(u64 pid, s64 avatar_version) {
-    const auto bytes = GetAvatar(pid, avatar_version);
+std::string GetAvatarByPid(u64 pid) {
+    const auto bytes = GetAvatar(pid, -1);
     return bytes.empty() ? std::string{} : Base64StdEncode(bytes);
-}
-
-std::optional<std::vector<u8>> CachedAvatar(u64 pid) {
-    std::lock_guard lock{avatar_mutex};
-    if (const auto it = avatar_cache.find(pid); it != avatar_cache.end()) {
-        return it->second.bytes;
-    }
-    return std::nullopt;
 }
 
 // ---- Presence and public ----------------------------------------------------------------------
 
-void PushPresence(s32 status, const std::string& title_id, const std::string& game) {
+void PushPresence(s32 status, const std::string&, const std::string& title_id,
+                  const std::string& game) {
     std::lock_guard lock{presence_mutex};
     const std::string token = Common::NextendoAccount::GetToken();
     if (token.empty()) {

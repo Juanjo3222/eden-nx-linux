@@ -472,7 +472,7 @@ void MainWindow::NextendoConnectMenu() {
         nextendo_last_presence_key = key;
         nextendo_last_presence_ms = now;
         std::thread{[status, title_id, game] {
-            WebService::NextendoApi::PushPresence(status, title_id, game);
+            WebService::NextendoApi::PushPresence(status, {}, title_id, game);
         }}.detach();
 #endif
     });
@@ -796,7 +796,7 @@ void MainWindow::NextendoOnClose() {
         auto done = std::make_shared<std::promise<void>>();
         auto finished = done->get_future();
         std::thread{[done] {
-            WebService::NextendoApi::PushPresence(0, {}, {});
+            WebService::NextendoApi::PushPresence(0, {}, {}, {});
             done->set_value();
         }}.detach();
         finished.wait_for(std::chrono::seconds(2));
