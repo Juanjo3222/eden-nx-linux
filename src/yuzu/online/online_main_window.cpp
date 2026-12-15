@@ -174,6 +174,12 @@ void MainWindow::OnlineInitialize() {
         }
         Settings::values.online_ip_migrated.SetValue(true);
     }
+    // A NAT check server on the main server's own address breaks Pia's NAT test, which needs
+    // two addresses; that value came from a default, so return it to the current default.
+    if (!Settings::values.online_nat_ip.GetValue().empty() &&
+        Settings::values.online_nat_ip.GetValue() == Settings::values.online_server_ip.GetValue()) {
+        Settings::values.online_nat_ip.SetValue(Settings::values.online_nat_ip.GetDefault());
+    }
 #ifdef ENABLE_WEB_SERVICE
     // No cloud saves on the Online server yet: never sync, whatever an older build saved.
     if (!WebService::OnlineApi::Features::CloudSaves) {

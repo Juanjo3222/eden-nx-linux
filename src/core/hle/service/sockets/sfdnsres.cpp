@@ -283,9 +283,21 @@ static std::optional<std::string> GetOnlineRedirectIp(const std::string& host, u
         return server_ip;
     }
 
-    if (host.starts_with("nncs2-") && host.ends_with(".n.n.srv.nintendo.net")) {
-        LOG_INFO(Service, "[Online] Redirecting NAT check host '{}' -> '{}'", host, nat_ip);
-        return nat_ip;
+    // NAT check (nncs1/nncs2). Pia classifies the NAT by comparing answers from two servers on
+    // different addresses; one address for both fails the test (2618-0201). Without a custom
+    // second server, both resolve to Nintendo's own: the probes carry no account data.
+    const bool nncs1 = host.starts_with("nncs1-");
+    if ((nncs1 || host.starts_with("nncs2-")) && host.ends_with(".n.n.srv.nintendo.net")) {
+        const char* env_nat = std::getenv("ONLINE_NAT_IP");
+        if (Settings::values.online_nat_ip.GetValue().empty() && !(env_nat && *env_nat)) {
+            // Resolved by real DNS; returning a value also keeps it off the srv.nintendo.net
+            // blocklist, which would otherwise fail the lookup.
+            LOG_INFO(Service, "[Online] NAT check host '{}' uses Nintendo's own server", host);
+            return host;
+        }
+        const std::string& target = nncs1 ? server_ip : nat_ip;
+        LOG_INFO(Service, "[Online] Redirecting NAT check host '{}' -> '{}'", host, target);
+        return target;
     }
 
     if (host == "nintendo.net" || host.ends_with(".nintendo.net") ||

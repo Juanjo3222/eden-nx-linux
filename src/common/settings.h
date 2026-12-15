@@ -842,8 +842,9 @@ struct Values {
     Setting<bool> enable_online{linkage, false, "enable_online", Category::Network};
     Setting<std::string> online_server_ip{linkage, "38.7.24.63", "online_server_ip",
                                             Category::Network};
-    Setting<std::string> online_nat_ip{linkage, "38.7.24.63", "online_nat_ip",
-                                         Category::Network};
+    // Second NAT check server (nncs2). Empty: the game uses Nintendo's own nncs1 and nncs2,
+    // which sit on two different addresses as Pia's NAT test requires.
+    Setting<std::string> online_nat_ip{linkage, "", "online_nat_ip", Category::Network};
     Setting<std::string> online_pid{linkage, "", "online_pid", Category::Network};
     // Set once the server/NAT addresses saved by older builds were moved to the current ones.
     Setting<bool> online_ip_migrated{linkage, false, "online_ip_migrated", Category::Network};
