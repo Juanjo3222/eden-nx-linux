@@ -364,6 +364,7 @@ std::vector<u8> GetIdTokenBytes(Core::System& system) {
         std::string game_token;
         auto lifetime = std::chrono::seconds{2 * 60 * 60};
         if (Common::OnlineAccount::IsLinked() && program_id != 0) {
+            Common::OnlineAccount::NotifyGoingOnline(program_id);
             const auto gt = WebService::OnlineApi::GetGameToken(program_id);
             if (gt.ok) {
                 game_token = gt.token;

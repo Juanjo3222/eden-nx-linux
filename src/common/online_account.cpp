@@ -210,4 +210,25 @@ void WriteGuestBridge(const std::filesystem::path& sdmc_root) {
     void(FS::WriteStringToFile(bridge_path, FS::FileType::TextFile, contents));
 }
 
+namespace {
+std::mutex g_going_online_mutex;
+std::function<void(u64)> g_going_online;
+} // Anonymous namespace
+
+void SetGoingOnlineHandler(std::function<void(u64 program_id)> handler) {
+    std::lock_guard lock{g_going_online_mutex};
+    g_going_online = std::move(handler);
+}
+
+void NotifyGoingOnline(u64 program_id) {
+    std::function<void(u64)> handler;
+    {
+        std::lock_guard lock{g_going_online_mutex};
+        handler = g_going_online;
+    }
+    if (handler) {
+        handler(program_id);
+    }
+}
+
 } // namespace Common::OnlineAccount

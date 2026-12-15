@@ -208,6 +208,50 @@ void MainWindow::OnlineInitialize() {
     }
 
     OnlineCheckFirewall();
+
+    // A game going online with an account that can't play (no Discord linked, suspended…)
+    // would only get a bare error from the game: say why, once per game session.
+    Common::OnlineAccount::SetGoingOnlineHandler([this](u64) {
+        QMetaObject::invokeMethod(this, [this] { OnlineExplainGate(); }, Qt::QueuedConnection);
+    });
+}
+
+void MainWindow::OnlineExplainGate() {
+#ifdef ENABLE_WEB_SERVICE
+    if (online_gate_explained) {
+        return;
+    }
+    online_gate_explained = true;
+    auto* watcher = new QFutureWatcher<WebService::OnlineApi::OnlineStatus>(this);
+    connect(watcher, &QFutureWatcher<WebService::OnlineApi::OnlineStatus>::finished, this,
+            [this, watcher] {
+                const auto status = watcher->result();
+                watcher->deleteLater();
+                if (!status.queried || status.allow || status.message.empty()) {
+                    return;
+                }
+                const bool discord = status.reason.rfind("discord", 0) == 0;
+                QMessageBox box(QMessageBox::Information,
+                                discord ? tr("Link Discord to play online")
+                                        : tr("You can't play online right now"),
+                                QString::fromStdString(status.message), QMessageBox::NoButton,
+                                this);
+                QPushButton* open = nullptr;
+                if (status.reason != "banned") {
+                    open = box.addButton(tr("Open Settings"), QMessageBox::AcceptRole);
+                }
+                box.addButton(tr("Close"), QMessageBox::RejectRole);
+                if (open) {
+                    box.setDefaultButton(open);
+                }
+                box.exec();
+                if (open && box.clickedButton() == open) {
+                    QDesktopServices::openUrl(QUrl(QString::fromStdString(
+                        WebService::OnlineApi::WebsiteUrl("/account"))));
+                }
+            });
+    watcher->setFuture(QtConcurrent::run([] { return WebService::OnlineApi::GetOnlineStatus(); }));
+#endif
 }
 
 // Windows asks about the firewall the first time a game listens, in the middle of a match
@@ -822,6 +866,7 @@ void MainWindow::OnlineOnGameBooted(const std::string& title_name) {
 }
 
 void MainWindow::OnlineOnStartGame() {
+    online_gate_explained = false;
     online_playtime_program_id = QtCommon::system->GetApplicationProcessProgramID();
     Common::OnlineFriends::SetLocalStatus(Common::OnlineFriends::PresenceOnlinePlay);
     OnlineUpdateAccountButton();
@@ -863,6 +908,7 @@ void MainWindow::OnlineOnEmulationStopped() {
 
 void MainWindow::OnlineOnClose() {
     online_main_window_closing = true;
+    Common::OnlineAccount::SetGoingOnlineHandler({});
 #ifdef ENABLE_WEB_SERVICE
     // Tell friends at once that this player left, waiting 2 seconds at most for the server.
     online_presence_timer.stop();

@@ -20,8 +20,9 @@ namespace {
 // Runs on the emulation thread (the applet callers), never on the UI thread.
 QString OnlineGateHint(Result error) {
 #ifdef ENABLE_WEB_SERVICE
-    constexpr u32 NexModule = 306;
-    if (static_cast<u32>(error.GetModule()) != NexModule) {
+    // 2306 is the NEX login itself; 2305 is what some games (MK8D) show for the same refusal.
+    const u32 module = static_cast<u32>(error.GetModule());
+    if (module != 305 && module != 306) {
         return {};
     }
 

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 #include "common/common_types.h"
@@ -34,5 +35,11 @@ bool ClearIfTokenMatches(std::string_view token);
 // Mirrors the link state onto the guest SD card (sdmc_root/config/online/session.txt) so
 // homebrew can read its signed-in identity with a plain fopen(), no BAAS id_token needed.
 void WriteGuestBridge(const std::filesystem::path& sdmc_root);
+
+// A game is going online (it asked for its id_token). The frontend uses it to explain an
+// account that can't play online before the game shows a bare error. The handler runs
+// on the emulation thread.
+void SetGoingOnlineHandler(std::function<void(u64 program_id)> handler);
+void NotifyGoingOnline(u64 program_id);
 
 } // namespace Common::OnlineAccount
