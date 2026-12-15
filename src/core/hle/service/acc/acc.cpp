@@ -413,7 +413,9 @@ static void SeedImageFromOnlineIfMissing(const Common::UUID& uuid) {
     if (Common::FS::Exists(path)) {
         return;
     }
-    if (!Common::OnlineAccount::IsLinked()) {
+    // Only the Online account's own profile shows the account picture.
+    if (!Common::OnlineAccount::IsLinked() ||
+        uuid != ProfileManager::OnlineProfileId(Common::OnlineAccount::GetPid())) {
         return;
     }
     const auto jpeg = Common::OnlineAvatar::GetSelfJPEG();

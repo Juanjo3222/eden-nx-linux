@@ -969,8 +969,12 @@ QWidget* OnlineAccountDialog::BuildWelcome() {
 
     auto* create_button = Button(tr("Create an account"), "line", column);
     create_button->setProperty("size", QStringLiteral("large"));
-    connect(create_button, &QPushButton::clicked, this,
-            [this] { OpenWebsite(QStringLiteral("/register")); });
+    // Same browser flow as signing in, so Eden ends up signed in to the new account (and a
+    // player already signed in on the website is not offered a second account).
+    connect(create_button, &QPushButton::clicked, this, [this] {
+        SetWaitingForBrowser(true);
+        controller->SignIn(/*create_account=*/true);
+    });
 
     // Shown once the browser was asked to open, in case it didn't or the tab got closed.
     welcome_browser_options = new QWidget(column);
@@ -1027,7 +1031,7 @@ QWidget* OnlineAccountDialog::BuildWelcome() {
 void OnlineAccountDialog::SetWaitingForBrowser(bool waiting) {
     sign_in_button->setEnabled(!waiting);
     sign_in_button->setText(waiting ? tr("Waiting for the browser…") : tr("Sign in with browser"));
-    welcome_title->setText(waiting ? tr("Continue in your browser") : tr("Sign in to Online"));
+    welcome_title->setText(waiting ? tr("Continue in your browser") : tr("Sign in to play online"));
     welcome_lede->setText(
         waiting ? tr("Approve Eden on the website. This window updates by itself.")
                 : tr("Play online, see your friends and edit your profile from Eden. You approve "

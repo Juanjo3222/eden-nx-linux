@@ -105,6 +105,14 @@ public:
 
     void WriteUserSaveFile();
 
+    // [Online] The console profile that belongs to an Online account: a fixed ID per account, so
+    // signing in again finds the same profile (and its saves) and never touches local profiles.
+    static Common::UUID OnlineProfileId(u64 pid);
+    // Creates that profile if needed (when a slot is free) and names it after the account;
+    // make_active also makes it the active user. Returns it, or an invalid UUID when not signed
+    // in or all 8 slots are taken. *changed says whether the caller must WriteUserSaveFile.
+    Common::UUID EnsureOnlineProfile(bool make_active, bool* changed = nullptr);
+
     void ResetUserSaveFile();
 
     std::vector<Common::UUID> FindExistingProfileUUIDs();

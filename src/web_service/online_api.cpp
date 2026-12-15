@@ -520,7 +520,8 @@ std::string WebsiteUrl(const std::string& path) {
 
 // ---- Sign in / out ----------------------------------------------------------------------------
 
-LoginResult SignInWithBrowser(const std::function<void(const std::string&)>& open_url) {
+LoginResult SignInWithBrowser(const std::function<void(const std::string&)>& open_url,
+                              bool create_account) {
     LoginResult out;
 
     if (*ClientId == '\0') {
@@ -575,9 +576,9 @@ LoginResult SignInWithBrowser(const std::function<void(const std::string&)>& ope
 
     const std::string connect_url =
         fmt::format("{}/connect?client_id={}&redirect_uri={}&state={}&code_challenge={}"
-                    "&code_challenge_method=S256",
+                    "&code_challenge_method=S256{}",
                     BaseUrl(), PercentEncode(ClientId), PercentEncode(redirect_uri), state,
-                    challenge);
+                    challenge, create_account ? "&signup=1" : "");
     LOG_INFO(WebService, "SignInWithBrowser: opening the connect page");
     open_url(connect_url);
 

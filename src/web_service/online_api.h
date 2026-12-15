@@ -81,7 +81,9 @@ std::string BaseUrl();
 // Signs in through the user's browser (OAuth code + PKCE, loopback redirect), so the emulator
 // never sees the password. `open_url` is handed the connect URL to open. Blocks until the browser
 // reaches the loopback callback (5 minutes at most).
-LoginResult SignInWithBrowser(const std::function<void(const std::string&)>& open_url);
+// create_account asks the website to offer sign-up (not sign-in) to a visitor who is signed out.
+LoginResult SignInWithBrowser(const std::function<void(const std::string&)>& open_url,
+                              bool create_account = false);
 
 // Reports the player offline and ends this emulator's session on the server (best effort,
 // short timeouts). The caller forgets the token.

@@ -69,7 +69,7 @@ OnlineController::OnlineController(Core::System& system_, QObject* parent)
         account.pid = Common::OnlineAccount::GetPid();
         account.username = Common::OnlineAccount::GetUsername();
         account.friend_code = Common::OnlineAccount::GetFriendCode();
-        ApplyProfileName(account.username);
+        ApplyProfileName(account.username, /*make_active=*/false);
     }
     RefreshAccount();
     PollFriends();
@@ -153,7 +153,7 @@ int OnlineController::PendingRequests() const {
     return friends.ok ? static_cast<int>(friends.requests.size()) : account.pending_requests;
 }
 
-void OnlineController::SignIn() {
+void OnlineController::SignIn(bool create_account) {
 #ifdef ENABLE_WEB_SERVICE
     if (signing_in) {
         emit StatusChanged(tr("Finish signing in in your browser, then come back here."));
@@ -163,7 +163,7 @@ void OnlineController::SignIn() {
     emit StatusChanged(tr("Finish signing in in your browser, then come back here."));
 
     QPointer<OnlineController> self(this);
-    std::thread{[self] {
+    std::thread{[self, create_account] {
         const auto open_url = [self](const std::string& url) {
             if (!self) {
                 return;
@@ -188,7 +188,7 @@ void OnlineController::SignIn() {
                 Qt::QueuedConnection);
         };
 
-        auto login_result = WebService::OnlineApi::SignInWithBrowser(open_url);
+        auto login_result = WebService::OnlineApi::SignInWithBrowser(open_url, create_account);
 
         if (!self) {
             return;
@@ -219,7 +219,7 @@ void OnlineController::SignIn() {
                 c.account.country = result.country;
                 c.account.bio = result.bio;
                 c.account.avatar_version = result.avatar_version;
-                c.ApplyProfileName(result.username);
+                c.ApplyProfileName(result.username, /*make_active=*/true);
                 c.LoadOwnAvatar(result.pid, result.avatar_version);
                 Common::OnlineFriends::SetLocalStatus(Common::OnlineFriends::PresenceOnline);
                 emit c.AccountLinked();
@@ -321,36 +321,21 @@ void OnlineController::QuickStart(u64 title_id) {
     emit QuickStartRequested(title_id);
 }
 
-void OnlineController::ApplyProfileName(const std::string& name) {
+void OnlineController::ApplyProfileName(const std::string& name, bool make_active) {
     if (name.empty()) {
         return;
     }
-
-    // Must be the live ProfileManager every game reads from, not a throwaway copy.
+    // The account plays as its own console profile (created on first sign-in, named after the
+    // account). Local profiles are never renamed. Must be the live ProfileManager games read.
+    // Only a sign-in makes it the active user; the periodic refresh just keeps its name current.
     auto& profile_manager = system.GetProfileManager();
-    const auto uuid = profile_manager.GetLastOpenedUser();
-    if (uuid.IsInvalid()) {
+    bool changed = false;
+    if (profile_manager.EnsureOnlineProfile(make_active, &changed).IsInvalid()) {
         return;
     }
-
-    Service::Account::ProfileBase profile{};
-    if (!profile_manager.GetProfileBase(uuid, profile)) {
-        return;
+    if (changed) {
+        profile_manager.WriteUserSaveFile();
     }
-
-    const std::string trimmed = name.substr(0, profile.username.size() - 1);
-    const std::string current(reinterpret_cast<const char*>(profile.username.data()),
-                              strnlen(reinterpret_cast<const char*>(profile.username.data()),
-                                      profile.username.size()));
-    if (current == trimmed) {
-        return; // already up to date: no save file rewrite every 5 minutes
-    }
-    std::fill(profile.username.begin(), profile.username.end(), '\0');
-    std::copy(trimmed.begin(), trimmed.end(), profile.username.begin());
-
-    profile_manager.SetProfileBase(uuid, profile);
-    profile_manager.WriteUserSaveFile();
-    LOG_INFO(Frontend, "[Online] Renamed the active profile to the account nickname");
 }
 
 void OnlineController::RefreshAccount() {
@@ -384,7 +369,7 @@ void OnlineController::RefreshAccount() {
                     Common::OnlineAccount::Save(me.pid, me.username, me.friend_code,
                                                   Common::OnlineAccount::GetToken());
                 }
-                c.ApplyProfileName(me.username);
+                c.ApplyProfileName(me.username, /*make_active=*/false);
                 c.account = me;
                 if (me.avatar_version != c.own_avatar_version) {
                     c.LoadOwnAvatar(me.pid, me.avatar_version);
@@ -432,9 +417,10 @@ void OnlineController::LoadOwnAvatar(u64 pid, s64 avatar_version) {
                 }
                 guard->own_avatar_version = avatar_version;
                 guard->own_avatar = pixmap;
-                // The games show the Switch profile picture: keep it the same as the account's.
-                const auto uuid = guard->system.GetProfileManager().GetLastOpenedUser();
-                if (!uuid.IsInvalid()) {
+                // The games show the Switch profile picture: the account's own profile gets the
+                // account's picture. Local profiles keep theirs.
+                const auto uuid = Service::Account::ProfileManager::OnlineProfileId(pid);
+                if (guard->system.GetProfileManager().UserExists(uuid)) {
                     guard->WriteProfileAvatar(uuid, image);
                 }
                 emit guard->AccountUpdated();
@@ -462,7 +448,7 @@ void OnlineController::WriteProfileAvatar(const Common::UUID& uuid, const QByteA
 
     QDir{}.mkpath(QFileInfo(image_path).absolutePath());
     if (image.save(image_path, "JPEG")) {
-        LOG_INFO(Frontend, "[Online] Synced the active profile's picture from the account");
+        LOG_INFO(Frontend, "[Online] Synced the Online profile's picture from the account");
     }
 }
 

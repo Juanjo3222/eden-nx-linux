@@ -46,7 +46,9 @@ public:
     // 16 hex digits of the locally running title, matching Friend::app_id; empty if not running.
     std::string GetLocalAppId() const;
 
-    void SignIn();
+    // create_account: the website offers to make an account first when nobody is signed in
+    // there; a signed-in visitor just approves Eden, as with a plain sign-in.
+    void SignIn(bool create_account = false);
     bool SignInInProgress() const {
         return signing_in;
     }
@@ -93,7 +95,7 @@ signals:
     void SignInFinished();
 
 private:
-    void ApplyProfileName(const std::string& name);
+    void ApplyProfileName(const std::string& name, bool make_active);
     void LoadOwnAvatar(u64 pid, s64 avatar_version);
     void WriteProfileAvatar(const Common::UUID& uuid, const QByteArray& image);
     void PollFriends();

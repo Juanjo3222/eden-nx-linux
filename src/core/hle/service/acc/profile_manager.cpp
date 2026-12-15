@@ -17,6 +17,7 @@
 #include "common/fs/fs_types.h"
 #include "common/fs/path_util.h"
 #include "common/fs/symlink.h"
+#include "common/logging.h"
 #include "common/online_account.h"
 #include "common/settings.h"
 #include "common/string_util.h"
@@ -74,21 +75,66 @@ ProfileManager::ProfileManager() {
 
     OpenUser(*GetUser(current));
 
-    // [Online] The default/existing profile username has no relation to the linked Online
-    // account (it's "citron" on first launch, or whatever was saved before a link happened), but
-    // acc:*'s GetProfileBase is what games query for the local player's own name -- Super Mario
-    // Odyssey's Balloon World renders this directly, so keep it in sync with the real account.
-    if (Common::OnlineAccount::IsLinked()) {
-        const auto uuid = GetUser(current);
-        ProfileBase base{};
-        if (uuid && GetProfileBase(*uuid, base)) {
-            const auto username = Common::OnlineAccount::GetUsername();
-            base.username.fill(0);
-            const auto len = std::min(username.size(), base.username.size() - 1);
-            std::memcpy(base.username.data(), username.data(), len);
-            SetProfileBase(*uuid, base);
+    // [Online] Signed in: play as the account's own profile. Local profiles keep their names.
+    // A profile chosen in Settings is kept; the account's profile is picked only when it is new.
+    const bool first_time = Common::OnlineAccount::IsLinked() &&
+                            !UserExists(OnlineProfileId(Common::OnlineAccount::GetPid()));
+    bool changed = false;
+    EnsureOnlineProfile(/*make_active=*/first_time, &changed);
+    if (changed) {
+        WriteUserSaveFile();
+    }
+}
+
+Common::UUID ProfileManager::OnlineProfileId(u64 pid) {
+    // pid in the first half, a fixed marker in the second: stable, and never a random ID.
+    std::array<u8, 16> bytes{};
+    std::memcpy(bytes.data(), &pid, sizeof(pid));
+    constexpr std::array<u8, 8> marker{'O', 'N', 'L', 'I', 'N', 'E', 'P', 'F'};
+    std::copy(marker.begin(), marker.end(), bytes.begin() + 8);
+    return Common::UUID{bytes};
+}
+
+Common::UUID ProfileManager::EnsureOnlineProfile(bool make_active, bool* changed) {
+    if (!Common::OnlineAccount::IsLinked() || Common::OnlineAccount::GetPid() == 0) {
+        return {};
+    }
+    const auto uuid = OnlineProfileId(Common::OnlineAccount::GetPid());
+    const auto username = Common::OnlineAccount::GetUsername();
+    const std::string name = username.empty() ? std::string{"Online"} : username;
+
+    if (!UserExists(uuid)) {
+        if (CreateNewUser(uuid, name.substr(0, ProfileUsername{}.size() - 1)) != ResultSuccess) {
+            LOG_WARNING(Service_ACC,
+                        "[Online] No free profile slot for the Online account (8 in use)");
+            return {};
+        }
+        LOG_INFO(Service_ACC, "[Online] Created the console profile for the Online account");
+        if (changed) {
+            *changed = true;
         }
     }
+
+    ProfileBase base{};
+    if (GetProfileBase(uuid, base)) {
+        ProfileUsername wanted{};
+        std::memcpy(wanted.data(), name.data(), std::min(name.size(), wanted.size() - 1));
+        if (base.username != wanted) {
+            base.username = wanted;
+            SetProfileBase(uuid, base);
+            if (changed) {
+                *changed = true;
+            }
+        }
+    }
+
+    if (make_active) {
+        if (const auto index = GetUserIndex(uuid)) {
+            Settings::values.current_user = static_cast<s32>(*index);
+        }
+        OpenUser(uuid);
+    }
+    return uuid;
 }
 
 ProfileManager::~ProfileManager() = default;
