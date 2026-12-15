@@ -1165,7 +1165,38 @@ std::string GetAvatarByPid(u64 pid) {
 
 // ---- Presence and public ----------------------------------------------------------------------
 
-void PushPresence(s32 status, const std::string&, const std::string& title_id,
+// A UserPresence app field is NUL-terminated key and value strings, back to back, ended by an
+// empty key. Consoles publish it as a JSON object of strings; so do we. Empty when it has none.
+static std::string AppFieldJson(const std::string& blob) {
+    nlohmann::json fields = nlohmann::json::object();
+    std::size_t pos = 0;
+    const auto next = [&]() -> std::optional<std::string> {
+        const auto end = blob.find('\0', pos);
+        if (end == std::string::npos) {
+            return std::nullopt;
+        }
+        std::string text = blob.substr(pos, end - pos);
+        pos = end + 1;
+        return text;
+    };
+    while (pos < blob.size()) {
+        const auto name = next();
+        if (!name || name->empty()) {
+            break;
+        }
+        const auto value = next();
+        if (!value) {
+            break;
+        }
+        fields[*name] = *value;
+    }
+    if (fields.empty()) {
+        return {};
+    }
+    return fields.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
+void PushPresence(s32 status, const std::string& app_field, const std::string& title_id,
                   const std::string& game) {
     std::lock_guard lock{presence_mutex};
     const std::string token = Common::OnlineAccount::GetToken();
@@ -1180,6 +1211,9 @@ void PushPresence(s32 status, const std::string&, const std::string& title_id,
         } else {
             body["title_id"] = title_id;
             body["game"] = game;
+            if (auto fields = AppFieldJson(app_field); !fields.empty()) {
+                body["app_field"] = std::move(fields);
+            }
         }
     }
 

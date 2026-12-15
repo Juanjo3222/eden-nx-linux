@@ -8,6 +8,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <memory>
 #include <string>
@@ -470,15 +471,19 @@ void MainWindow::OnlineConnectMenu() {
         const std::string title_id =
             playing ? fmt::format("{:016X}", online_playtime_program_id) : std::string{};
         const std::string game = playing ? online_game_name : std::string{};
-        const std::string key = fmt::format("{}:{}:{}", status, title_id, game);
+        // The game's own presence fields (joinable session and the like), as consoles send them.
+        const std::string app_field =
+            playing ? Common::OnlineFriends::GetLocalAppField() : std::string{};
+        const std::string key = fmt::format("{}:{}:{}:{}", status, title_id, game,
+                                            std::hash<std::string>{}(app_field));
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
         if (key == online_last_presence_key && now - online_last_presence_ms < 60000) {
             return;
         }
         online_last_presence_key = key;
         online_last_presence_ms = now;
-        std::thread{[status, title_id, game] {
-            WebService::OnlineApi::PushPresence(status, {}, title_id, game);
+        std::thread{[status, app_field, title_id, game] {
+            WebService::OnlineApi::PushPresence(status, app_field, title_id, game);
         }}.detach();
 #endif
     });
