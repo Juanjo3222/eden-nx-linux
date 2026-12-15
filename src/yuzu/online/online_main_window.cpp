@@ -30,6 +30,7 @@
 #include <QPainter>
 #include <QProgressDialog>
 #include <QPushButton>
+#include <QSettings>
 #include <QStandardItem>
 #include <QStandardItemModel>
 #include <QStatusBar>
@@ -68,6 +69,7 @@
 #include "yuzu/online/online_package_bcat.h"
 #include "yuzu/online/online_save_sync.h"
 #include "yuzu/online/online_splatoon3_bcat.h"
+#include "yuzu/online/online_firewall.h"
 #include "yuzu/online/online_nat_test.h"
 #include "yuzu/online/online_ssbu_mods.h"
 #include "yuzu/online/online_updater.h"
@@ -204,6 +206,67 @@ void MainWindow::OnlineInitialize() {
             SilentlyDownloadOnlineByaml(title_id);
         }
     }
+
+    OnlineCheckFirewall();
+}
+
+// Windows asks about the firewall the first time a game listens, in the middle of a match
+// where a controller button can dismiss it, and a dismissed dialog leaves Block rules that
+// make every P2P join fail (2618-0513). Ask here instead, before any game runs, and fix a
+// block left by an earlier answer.
+void MainWindow::OnlineCheckFirewall() {
+#ifdef _WIN32
+    auto* watcher = new QFutureWatcher<OnlineFirewall::State>(this);
+    connect(watcher, &QFutureWatcher<OnlineFirewall::State>::finished, this, [this, watcher] {
+        const auto state = watcher->result();
+        watcher->deleteLater();
+        if (state != OnlineFirewall::State::Blocked && state != OnlineFirewall::State::NoRule) {
+            return;
+        }
+        QSettings prefs;
+        const QString key = QStringLiteral("Online/firewall_declined");
+        const QString exe = QCoreApplication::applicationFilePath();
+        // Windows itself will still ask when there is no rule, so a "no" is remembered for
+        // that case only; a block always makes online play fail and is raised every time.
+        if (state == OnlineFirewall::State::NoRule && prefs.value(key).toString() == exe) {
+            return;
+        }
+        const QString text =
+            state == OnlineFirewall::State::Blocked
+                ? tr("Windows Firewall is blocking incoming connections to Eden, so other "
+                     "players cannot join your games or matches (error 2618-0513).\n\n"
+                     "Allow Eden through the firewall? Windows will ask for administrator "
+                     "permission.")
+                : tr("Online matches need other players to reach Eden. Windows will ask for "
+                     "this the first time a game connects, and closing that window by accident "
+                     "blocks online play.\n\nAllow Eden through the firewall now? Windows will "
+                     "ask for administrator permission.");
+        QMessageBox box(QMessageBox::Warning, tr("Windows Firewall"), text, QMessageBox::NoButton,
+                        this);
+        auto* allow = box.addButton(tr("Allow"), QMessageBox::AcceptRole);
+        box.addButton(tr("Not now"), QMessageBox::RejectRole);
+        box.setDefaultButton(allow);
+        box.exec();
+        if (box.clickedButton() != allow) {
+            prefs.setValue(key, exe);
+            return;
+        }
+        prefs.remove(key);
+        auto* fix = new QFutureWatcher<bool>(this);
+        connect(fix, &QFutureWatcher<bool>::finished, this, [this, fix] {
+            const bool ok = fix->result();
+            fix->deleteLater();
+            if (online_toast) {
+                online_toast->Show(tr("Windows Firewall"),
+                                   ok ? tr("Eden is now allowed through the firewall")
+                                      : tr("The firewall was not changed"),
+                                   OnlineToast::Kind::Info);
+            }
+        });
+        fix->setFuture(QtConcurrent::run([] { return OnlineFirewall::Allow(); }));
+    });
+    watcher->setFuture(QtConcurrent::run([] { return OnlineFirewall::Query(); }));
+#endif
 }
 
 void MainWindow::OnlineConnectMenu() {

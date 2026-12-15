@@ -191,6 +191,7 @@ public:
     void OnlineByamlDownloadFromMenu(u64 title_id);
     void OnlineInstallSsbuMods(u64 title_id);
     void OnlineRunNatTest();
+    void OnlineCheckFirewall();
     bool OnlineByamlRequired(u64 title_id) const;
     bool OnlineByamlInstalled(u64 title_id) const;
     bool OnlineByamlSkipped(u64 title_id) const;

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
 #include <cstring>
 #include <optional>
@@ -85,6 +86,28 @@ std::string SubstituteAddress(std::string_view station, std::array<u8, 4> ext_ip
     std::string out{station.substr(0, addr_start)};
     out += fmt::format("{}.{}.{}.{}", ext_ip[0], ext_ip[1], ext_ip[2], ext_ip[3]);
     out += station.substr(addr_end);
+
+    // A router that translates ports opens a different port than the one Pia bound; peers
+    // must be sent that one, or every probe lands on a closed port (2618-0513).
+    const auto port_pos = out.find(";port=");
+    if (port_pos != std::string::npos) {
+        const auto port_start = port_pos + 6;
+        auto port_end = out.find(';', port_start);
+        if (port_end == std::string::npos) {
+            port_end = out.size();
+        }
+        u32 local = 0;
+        const auto digits = std::string_view{out}.substr(port_start, port_end - port_start);
+        const auto [ptr, ec] = std::from_chars(digits.data(), digits.data() + digits.size(), local);
+        if (ec == std::errc{} && ptr == digits.data() + digits.size() && local > 0 &&
+            local <= 0xFFFF) {
+            if (const auto ext = Common::OnlineNat::GetExternalPortFor(static_cast<u16>(local));
+                ext && *ext != local) {
+                LOG_INFO(Service_SSL, "[Online] station port {} -> external {}", local, *ext);
+                out.replace(port_start, port_end - port_start, std::to_string(*ext));
+            }
+        }
+    }
     return out;
 }
 

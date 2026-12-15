@@ -260,6 +260,8 @@ add_executable(yuzu
     online/online_main_window.cpp
     online/online_package_bcat.h
     online/online_save_sync.cpp
+    online/online_firewall.cpp
+    online/online_firewall.h
     online/online_nat_test.cpp
     online/online_nat_test.h
     online/online_ssbu_mods.cpp

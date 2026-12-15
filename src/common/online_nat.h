@@ -15,4 +15,9 @@ namespace Common::OnlineNat {
 void SetObservedExternalIp(std::array<u8, 4> ip);
 std::optional<std::array<u8, 4>> GetObservedExternalIp();
 
+// The external UDP port the NAT check saw for the game socket bound to local_port. A router
+// that translates ports makes the local port useless to peers; this is the one they reach.
+void SetObservedPortMapping(u16 local_port, u16 external_port);
+std::optional<u16> GetExternalPortFor(u16 local_port);
+
 } // namespace Common::OnlineNat

@@ -2301,6 +2301,20 @@ std::pair<s32, Errno> BSD::RecvFromImpl(s32 fd, u32 flags, std::vector<u8>& mess
             if (ret == 16 && (addr_in.portno == 10025 || addr_in.portno == 10125)) {
                 Common::OnlineNat::SetObservedExternalIp(
                     {message[8], message[9], message[10], message[11]});
+                // ...and the ext port, keyed by this socket's local port, so the station Pia
+                // reports gets the port the router really opened (see online_nat_rewrite.cpp).
+                const u32 ext_port = (u32{message[4]} << 24) | (u32{message[5]} << 16) |
+                                     (u32{message[6]} << 8) | u32{message[7]};
+                const auto [local, name_errno] = descriptor.socket->GetSockName();
+                if (name_errno == Network::Errno::SUCCESS && ext_port > 0 && ext_port <= 0xFFFF &&
+                    local.portno != 0) {
+                    Common::OnlineNat::SetObservedPortMapping(local.portno,
+                                                              static_cast<u16>(ext_port));
+                    if (local.portno != ext_port) {
+                        LOG_INFO(Service, "[Online] NAT check: local UDP port {} leaves as {}",
+                                 local.portno, ext_port);
+                    }
+                }
             }
         }
     }
