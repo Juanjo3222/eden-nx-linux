@@ -76,10 +76,10 @@ bool Allow() {
                        "New-NetFirewallRule -DisplayName 'Eden' -Direction Inbound -Program $p "
                        "-Action Allow -Profile Private,Public|Out-Null}")
             .arg(QuotedExe());
-    const std::wstring params =
-        (QStringLiteral("-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ") +
-         Encode(script))
-            .toStdWString();
+    const QString args =
+        QStringLiteral("-NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ") +
+        Encode(script);
+    const std::wstring params = args.toStdWString();
 
     SHELLEXECUTEINFOW info{};
     info.cbSize = sizeof(info);
