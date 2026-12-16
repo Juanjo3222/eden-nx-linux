@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2026 citron Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-// Client of the Online account server (platform-api, https://hackerkin.ddns.net).
+// Client of the Online account server (platform-api, https://pandoproject.net).
 
 #include <algorithm>
 #include <array>
@@ -49,8 +49,8 @@ namespace WebService::OnlineApi {
 
 namespace {
 
-constexpr const char* CanonicalUrl = "https://hackerkin.ddns.net";
-constexpr const char* CanonicalHost = "hackerkin.ddns.net";
+constexpr const char* CanonicalUrl = "https://pandoproject.net";
+constexpr const char* CanonicalHost = "pandoproject.net";
 constexpr const char* ClientId = AppClientId;
 constexpr int TimeoutSeconds = 15;
 constexpr int ShortTimeoutSeconds = 3;
