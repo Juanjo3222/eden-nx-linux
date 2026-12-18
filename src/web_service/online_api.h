@@ -180,6 +180,7 @@ std::string AddFriendByPid(u64 pid);
 std::string AcceptFriend(u64 pid);
 std::string DeclineFriend(u64 pid);
 std::string RemoveFriend(u64 pid);
+std::string SetFriendFavorite(u64 pid, bool favorite);
 
 // A player card from /api/users/lookup, for the "Add friend" preview.
 struct PlayerCard {
@@ -234,6 +235,20 @@ struct Lobby {
 Lobby GetMyLobby();
 std::vector<LobbyPlayer> GetRecentPlayers();
 
+struct CurrentRoom {
+    bool queried = false;
+    bool reported = false;
+    bool private_room = false;
+    std::string error;
+    std::string title_id;
+    std::string mode;
+    std::string join_code;
+    std::vector<Friend> players;
+};
+
+// Uses the same privacy-filtered room snapshots as the website. No room is inferred.
+CurrentRoom GetCurrentRoom(const std::string& title_id);
+
 // A player's profile picture (JPEG bytes), from GET /api/avatar?pid=&v=. Public: the account
 // token is never attached. Cached in memory per pid and avatar version. avatar_version 0 means
 // the player has no picture (no request); a negative version means "unknown, whatever is current"
@@ -262,6 +277,7 @@ std::string HashBcatSeedHex(const std::vector<u8>& data);
 
 // Public. Maps lowercase-hex title id -> players currently in that game.
 std::map<std::string, int> GetOnlineCounts();
+std::optional<std::map<std::string, int>> QueryOnlineCounts();
 
 // Not served by this network: 0.
 int GetNzpOnlineCount();

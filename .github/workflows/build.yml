@@ -66,6 +66,14 @@ jobs:
             -DYUZU_USE_BUNDLED_QT=ON `
             -DENABLE_QT_TRANSLATION=OFF
 
+      - name: Test Online activity parsing
+        shell: pwsh
+        run: |
+          cmake --build build --target online_activity_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./build/tests/online_activity_tests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Build
         run: cmake --build build --parallel -- -k 0
 

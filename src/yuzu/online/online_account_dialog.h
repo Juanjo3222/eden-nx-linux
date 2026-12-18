@@ -5,6 +5,8 @@
 
 #include <functional>
 #include <map>
+#include <optional>
+#include <set>
 #include <string>
 
 #include <QDialog>
@@ -43,6 +45,7 @@ public:
     static constexpr int kRequestsPage = 1;
     static constexpr int kAddFriendPage = 2;
     static constexpr int kProfilePage = 3;
+    static constexpr int kCurrentRoomPage = 4;
 
     explicit OnlineAccountDialog(OnlineController* controller, Core::System& system,
                                    QWidget* parent = nullptr, int initial_page = kHomePage);
@@ -63,6 +66,7 @@ private:
     QWidget* BuildRequestsPage();
     QWidget* BuildAddFriendPage();
     QWidget* BuildProfilePage();
+    QWidget* BuildCurrentRoomPage();
     void ApplyStyle();
 
     // State
@@ -72,6 +76,10 @@ private:
     void UpdateFriends();
     void UpdateRequests();
     void UpdateCounts();
+    void RefreshActivity();
+    void UpdateCurrentRoom();
+    void ShowGameCounts();
+    void SetFavorite(u64 pid, bool favorite);
     void ApplyFriendFilter();
     void ShowFriendMenu(const QPoint& pos);
     void ShowFriendDetail();
@@ -124,6 +132,17 @@ private:
     QLabel* me_name = nullptr;
     QLabel* me_badge = nullptr;
     QLabel* me_status = nullptr;
+    QLabel* connection_status = nullptr;
+    QPushButton* game_count_button = nullptr;
+    std::optional<std::map<std::string, int>> online_counts;
+    bool activity_loading = false;
+    u64 activity_account = 0;
+    std::string activity_title;
+    WebService::OnlineApi::CurrentRoom current_room;
+    QLabel* room_lede = nullptr;
+    QLabel* room_empty = nullptr;
+    QVBoxLayout* room_rows = nullptr;
+    std::set<u64> favorite_updates;
 
     // Content
     QStackedWidget* pages = nullptr;
@@ -148,6 +167,7 @@ private:
     QLabel* detail_about = nullptr;
     QLabel* detail_bio = nullptr;
     QPushButton* detail_remove = nullptr;
+    QPushButton* detail_favorite = nullptr;
     u64 selected_friend = 0;
 
     // Requests

@@ -35,6 +35,7 @@
 #include "common/online_account.h"
 #include "common/string_util.h"
 #include "web_service/online_api.h"
+#include "web_service/online_activity.h"
 
 #if __has_include("web_service/online_secrets.h")
 #include "web_service/online_secrets.h"
@@ -1041,6 +1042,43 @@ std::string RemoveFriend(u64 pid) {
     return Mutate("POST", "/api/friends/remove", nlohmann::json{{"pid", pid}}.dump());
 }
 
+std::string SetFriendFavorite(u64 pid, bool favorite) {
+    return Mutate("POST", "/api/friends/favorite",
+                  nlohmann::json{{"pid", pid}, {"favorite", favorite}}.dump());
+}
+
+CurrentRoom GetCurrentRoom(const std::string& title_id) {
+    CurrentRoom room;
+    if (title_id.empty()) {
+        room.queried = true;
+        return room;
+    }
+    const auto token = Common::OnlineAccount::GetToken();
+    const auto own_pid = Common::OnlineAccount::GetPid();
+    if (token.empty()) {
+        room.error = NotSignedInMessage;
+        return room;
+    }
+    const auto result = Send("GET", "/api/status/live", {}, token);
+    if (ClearSessionIfRejected(result, token)) {
+        room.error = SessionEndedMessage;
+        return room;
+    }
+    if (!result || result->status != 200) {
+        room.error = UnreachableMessage;
+        return room;
+    }
+    try {
+        room = Detail::ParseCurrentRoom(nlohmann::json::parse(result->body), own_pid, title_id);
+        FillAvatars(room.players);
+    } catch (const nlohmann::json::exception& error) {
+        room = {};
+        room.error = "The server returned unexpected room information.";
+        LOG_WARNING(WebService, "GetCurrentRoom: {}", error.what());
+    }
+    return room;
+}
+
 PlayerCard LookupPlayer(const std::string& query) {
     PlayerCard out;
 
@@ -1236,25 +1274,20 @@ void PushPresence(s32 status, const std::string& app_field, const std::string& t
 }
 
 std::map<std::string, int> GetOnlineCounts() {
-    std::map<std::string, int> out;
+    return QueryOnlineCounts().value_or(std::map<std::string, int>{});
+}
 
+std::optional<std::map<std::string, int>> QueryOnlineCounts() {
     const auto result = Send("GET", "/api/online-counts", {}, {});
     if (!result || result->status != 200) {
-        return out;
+        return std::nullopt;
     }
     try {
-        const auto json = nlohmann::json::parse(result->body);
-        if (const auto counts = json.find("counts"); counts != json.end() && counts->is_object()) {
-            for (const auto& [title_id, count] : counts->items()) {
-                if (count.is_number_integer()) {
-                    out.emplace(Common::ToLower(title_id), count.get<int>());
-                }
-            }
-        }
-    } catch (const nlohmann::json::exception& e) {
-        LOG_WARNING(WebService, "Unexpected online-counts response: {}", e.what());
+        return Detail::ParseOnlineCounts(nlohmann::json::parse(result->body));
+    } catch (const std::exception& error) {
+        LOG_WARNING(WebService, "Unexpected online-counts response: {}", error.what());
+        return std::nullopt;
     }
-    return out;
 }
 
 int GetNzpOnlineCount() {
@@ -1262,8 +1295,10 @@ int GetNzpOnlineCount() {
 }
 
 std::optional<int> PingBackend() {
+    httplib::Client client{BaseUrl()};
+    Configure(client, ShortTimeoutSeconds);
     const auto start = std::chrono::steady_clock::now();
-    const auto result = Send("GET", "/api/health", {}, {});
+    const auto result = client.Get("/api/health", BaseHeaders());
     const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - start);
 

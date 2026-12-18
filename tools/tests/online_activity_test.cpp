@@ -1,0 +1,69 @@
+// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include <iostream>
+#include <stdexcept>
+#include "web_service/online_activity.h"
+
+namespace Api = WebService::OnlineApi;
+using nlohmann::json;
+
+void Require(bool condition, const char* message) {
+    if (!condition) {
+        throw std::runtime_error(message);
+    }
+}
+
+int main() {
+    try {
+        auto response = json::parse(R"({"games":[{
+            "titles":["01006A800016E000"],"roomsAvailable":true,
+            "lobbies":[
+                {"mode":"arena","private":false,"code":"OTHER","players":[{"pid":9,"name":"Other"}]},
+                {"mode":"arena","private":false,"code":"JXK0U","players":[
+                    {"pid":1,"name":"Self"},{"pid":2,"name":"Friend","app":"Nintendo Switch"}
+                ]}
+            ]
+        }]})");
+        auto room = Api::Detail::ParseCurrentRoom(response, 1, "01006a800016e000");
+        Require(room.queried && room.reported, "Room snapshot should be available");
+        Require(room.players.size() == 2 && room.join_code == "JXK0U",
+                "Only the caller's actual room should be returned");
+        Require(room.players[1].device == "Nintendo Switch", "Preserve player device");
+
+        response["games"][0]["lobbies"][1]["private"] = true;
+        room = Api::Detail::ParseCurrentRoom(response, 1, "01006a800016e000");
+        Require(room.private_room && room.join_code.empty(), "Never expose a private join code");
+        Require(Api::Detail::ParseCurrentRoom(response, 5, "01006a800016e000").players.empty(),
+                "Do not infer a room for a missing player");
+        Require(Api::Detail::ParseCurrentRoom(response, 1, "0100152000022000").players.empty(),
+                "Do not use a different game's room");
+        Require(Api::Detail::ParseCurrentRoom(response, 0, "01006a800016e000").players.empty(),
+                "An unlinked account cannot have a current room");
+
+        const auto counts = Api::Detail::ParseOnlineCounts(
+            json::parse(R"({"counts":{"ABCD":2,"abcd":1,"ef01":0}})"));
+        Require(counts.at("abcd") == 3 && counts.at("ef01") == 0,
+                "Normalize title IDs without losing counts or valid zeroes");
+        for (const auto& invalid : {R"({"counts":{"abcd":-1}})",
+                                   R"({"counts":{"abcd":"3"}})",
+                                   R"({"counts":{"abcd":2147483648}})",
+                                   R"({"counts":{"ABCD":2147483647,"abcd":1}})",
+                                   R"({"counts":[]})"}) {
+            bool rejected = false;
+            try {
+                Api::Detail::ParseOnlineCounts(json::parse(invalid));
+            } catch (const std::exception&) {
+                rejected = true;
+            }
+            Require(rejected, "Invalid counts must not become a successful empty result");
+        }
+        Require(Api::Detail::ParseOnlineCounts(json::parse(R"({"counts":{}})")).empty(),
+                "An empty successful response differs from a network failure");
+        std::cout << "Online activity tests passed\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

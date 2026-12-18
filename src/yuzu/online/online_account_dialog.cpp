@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <QAbstractButton>
+#include <QAction>
 #include <QBuffer>
 #include <QButtonGroup>
 #include <QClipboard>
@@ -359,7 +360,7 @@ QHBoxLayout* NameWithBadge(QLabel* name, QLabel* badge) {
 }
 
 // Line icons for the rail, drawn like the website's (24-unit box, 1.7 stroke, round ends).
-enum class NavGlyph { Friends, Requests, AddFriend, Profile };
+enum class NavGlyph { Friends, Requests, AddFriend, Profile, CurrentRoom };
 
 QPixmap NavIconPixmap(NavGlyph glyph, const QColor& color, int size, qreal ratio) {
     QPixmap pixmap(qRound(size * ratio), qRound(size * ratio));
@@ -375,6 +376,11 @@ QPixmap NavIconPixmap(NavGlyph glyph, const QColor& color, int size, qreal ratio
     painter.setBrush(Qt::NoBrush);
 
     switch (glyph) {
+    case NavGlyph::CurrentRoom:
+        painter.drawRoundedRect(QRectF(3, 4, 18, 13), 2.5, 2.5);
+        painter.drawLine(QPointF(8, 21), QPointF(16, 21));
+        painter.drawLine(QPointF(12, 17), QPointF(12, 21));
+        break;
     case NavGlyph::Friends:
         painter.drawEllipse(QPointF(9, 8), 3.4, 3.4);
         painter.drawArc(QRectF(2.5, 13.5, 13, 11), 0, 180 * 16);
@@ -715,6 +721,7 @@ OnlineAccountDialog::OnlineAccountDialog(OnlineController* controller_,
         UpdateFriends();
         UpdateRequests();
         UpdateCounts();
+        UpdateCurrentRoom();
     });
     connect(controller, &OnlineController::StatusChanged, this,
             [this](const QString& message) { ShowMessage(message); });
@@ -730,6 +737,7 @@ OnlineAccountDialog::OnlineAccountDialog(OnlineController* controller_,
     // Friends refresh a little faster while the window is open.
     refresh_timer.setInterval(15000);
     connect(&refresh_timer, &QTimer::timeout, controller, &OnlineController::RefreshFriendCache);
+    connect(&refresh_timer, &QTimer::timeout, this, &OnlineAccountDialog::RefreshActivity);
     refresh_timer.start();
 
     OnLinkStateChanged();
@@ -762,6 +770,8 @@ void OnlineAccountDialog::ShowPage(int page) {
     }
     if (page == kProfilePage) {
         LoadProfileFields();
+    } else if (page == kCurrentRoomPage) {
+        RefreshActivity();
     }
 }
 
@@ -832,6 +842,10 @@ void OnlineAccountDialog::ApplyStyle() {
         }
         #OnlineWindow QPushButton[size="large"] {
             min-height: 48px; border-radius: 24px; font-size: 14px;
+        }
+        #OnlineWindow QPushButton#OnlineFavorite {
+            min-height: 28px; min-width: 28px; max-width: 28px;
+            padding: 0; border-radius: 14px; font-size: 20px; color: $accentink$;
         }
         #OnlineWindow QPushButton[kind="primary"] {
             background: $ink$; color: $onink$; border: none;
@@ -924,6 +938,7 @@ void OnlineAccountDialog::ApplyStyle() {
         {"$ink$", Theme::Ink},              {"$ink2$", Theme::Ink2},
         {"$ink3$", Theme::Ink3},            {"$inkhover$", Theme::InkHover},
         {"$onink$", Theme::OnInk},          {"$line$", Theme::Line},
+        {"$accentink$", Theme::AccentInk},
         {"$line2$", Theme::Line2},          {"$accent$", Theme::Accent},
         {"$dangerink$", Theme::DangerInk},  {"$dangerline$", Theme::DangerLine},
         {"$dangertint$", Theme::DangerTint},
@@ -1066,10 +1081,11 @@ QWidget* OnlineAccountDialog::BuildRail() {
     nav->setExclusive(true);
     auto* links = new QVBoxLayout;
     links->setSpacing(2);
-    const QString labels[] = {tr("Friends"), tr("Requests"), tr("Add a friend"), tr("Profile")};
+    const QString labels[] = {tr("Friends"), tr("Requests"), tr("Add a friend"), tr("Profile"),
+                               tr("Current Room")};
     const NavGlyph glyphs[] = {NavGlyph::Friends, NavGlyph::Requests, NavGlyph::AddFriend,
-                               NavGlyph::Profile};
-    for (int i = 0; i < 4; ++i) {
+                               NavGlyph::Profile, NavGlyph::CurrentRoom};
+    for (int i = 0; i < static_cast<int>(std::size(labels)); ++i) {
         auto* link = new QPushButton(QStringLiteral(" ") + labels[i], rail);
         link->setObjectName(QStringLiteral("OnlineNavButton"));
         link->setIcon(NavIcon(glyphs[i], devicePixelRatioF()));
@@ -1129,6 +1145,16 @@ QWidget* OnlineAccountDialog::BuildRail() {
     layout->addSpacing(26);
     layout->addLayout(links);
     layout->addStretch(1);
+    game_count_button = Button(tr("Loading online players…"), "ghost", rail);
+    game_count_button->setEnabled(false);
+    game_count_button->setToolTip(tr("Players in games, on Eden and Nintendo Switch"));
+    connect(game_count_button, &QPushButton::clicked, this, &OnlineAccountDialog::ShowGameCounts);
+    connection_status = Text(tr("Checking connection…"), "faint", rail);
+    connection_status->setToolTip(
+        tr("HTTPS response time to Pando's server, not latency to another player."));
+    layout->addWidget(game_count_button);
+    layout->addWidget(connection_status);
+    layout->addSpacing(14);
     layout->addWidget(me);
     return rail;
 }
@@ -1143,6 +1169,7 @@ QWidget* OnlineAccountDialog::BuildSignedIn() {
     pages->addWidget(BuildRequestsPage());
     pages->addWidget(BuildAddFriendPage());
     pages->addWidget(BuildProfilePage());
+    pages->addWidget(BuildCurrentRoomPage());
 
     message_label = new QLabel(page);
     message_label->setObjectName(QStringLiteral("OnlineBanner"));
@@ -1162,6 +1189,208 @@ QWidget* OnlineAccountDialog::BuildSignedIn() {
     layout->addWidget(BuildRail());
     layout->addLayout(body, 1);
     return page;
+}
+
+QWidget* OnlineAccountDialog::BuildCurrentRoomPage() {
+    auto* body = new QWidget;
+    auto* header = PageHeader(tr("Current Room"), &room_lede,
+                             tr("Players sharing your current online session."), nullptr, body);
+    auto* members = new QWidget(body);
+    room_rows = new QVBoxLayout(members);
+    room_rows->setContentsMargins(0, 0, 0, 0);
+    room_rows->setSpacing(8);
+    room_empty = Text(tr("Join an online session to see the other players here."), nullptr, body);
+    room_empty->setObjectName(QStringLiteral("OnlineEmpty"));
+    room_empty->setAlignment(Qt::AlignCenter);
+    auto* layout = new QVBoxLayout(body);
+    layout->setContentsMargins(0, 0, 6, 0);
+    layout->setSpacing(0);
+    layout->addWidget(header);
+    layout->addSpacing(26);
+    layout->addWidget(room_empty);
+    layout->addWidget(members);
+    layout->addStretch(1);
+    return Scrolling(body, nullptr);
+}
+
+void OnlineAccountDialog::RefreshActivity() {
+    if (activity_loading) {
+        return;
+    }
+    activity_loading = true;
+    const auto account = Common::OnlineAccount::GetPid();
+    const auto title = controller->GetLocalAppId();
+    if (activity_account != account || activity_title != title) {
+        current_room = {};
+        UpdateCurrentRoom();
+    }
+
+    struct Activity {
+        std::optional<int> latency;
+        std::optional<std::map<std::string, int>> counts;
+        Api::CurrentRoom room;
+    };
+    auto* task = new QFutureWatcher<Activity>(this);
+    connect(task, &QFutureWatcher<Activity>::finished, this, [this, task, account, title] {
+        auto result = task->result();
+        task->deleteLater();
+        activity_loading = false;
+        if (account != Common::OnlineAccount::GetPid() || title != controller->GetLocalAppId()) {
+            RefreshActivity();
+            return;
+        }
+        connection_status->setText(result.latency ? tr("Connected · %1 ms").arg(*result.latency)
+                                                 : tr("Server unreachable"));
+        online_counts = std::move(result.counts);
+        qint64 total = 0;
+        if (online_counts) {
+            for (const auto& [game, count] : *online_counts) {
+                total += count;
+            }
+        }
+        game_count_button->setText(online_counts ? tr("%1 playing online").arg(total)
+                                                 : tr("Player count unavailable"));
+        game_count_button->setEnabled(online_counts.has_value());
+        activity_account = account;
+        activity_title = title;
+        current_room = std::move(result.room);
+        UpdateCurrentRoom();
+    });
+    task->setFuture(QtConcurrent::run([account, title] {
+        Activity result;
+        result.latency = Api::PingBackend();
+        result.counts = Api::QueryOnlineCounts();
+        if (account != 0) {
+            result.room = Api::GetCurrentRoom(title);
+        }
+        return result;
+    }));
+}
+
+void OnlineAccountDialog::ShowGameCounts() {
+    if (!online_counts) {
+        return;
+    }
+    QMenu menu(this);
+    menu.addSection(tr("Players by game"));
+    for (const auto& [title, count] : *online_counts) {
+        const std::string hint = title == "01006a800016e000" ? "Super Smash Bros. Ultimate"
+                                 : title == "0100152000022000" ? "Mario Kart 8 Deluxe" : title;
+        const auto name = controller->ResolveGameName(title, hint);
+        menu.addAction(tr("%1 · %2 playing").arg(name).arg(count))->setEnabled(false);
+    }
+    if (online_counts->empty()) {
+        menu.addAction(tr("No players in games right now."))->setEnabled(false);
+    }
+    menu.exec(game_count_button->mapToGlobal(QPoint(0, game_count_button->height())));
+}
+
+void OnlineAccountDialog::UpdateCurrentRoom() {
+    if (!room_rows) {
+        return;
+    }
+    ClearRows(room_rows);
+    room_lede->setText(tr("Players sharing your current online session."));
+    room_empty->show();
+    if (!controller->IsLinked() || controller->GetLocalAppId().empty()) {
+        room_empty->setText(tr("Join an online session to see the other players here."));
+        return;
+    }
+    if (!current_room.queried) {
+        room_empty->setText(current_room.error.empty() ? tr("Loading room information…")
+                                                      : QString::fromStdString(current_room.error));
+        return;
+    }
+    if (current_room.players.empty()) {
+        room_empty->setText(current_room.reported
+            ? tr("No session reported yet. Join an online session, then wait for the next update.")
+            : tr("Room information is not available for this game right now."));
+        return;
+    }
+
+    QString mode = tr("Online room");
+    if (current_room.mode == "arena") {
+        mode = tr("Battle Arena");
+    } else if (current_room.mode == "quickplay") {
+        mode = tr("Quickplay");
+    } else if (current_room.mode == "tournament") {
+        mode = tr("Online Tourney");
+    }
+    QString room_name = current_room.private_room ? tr("Private room") : tr("Public room");
+    if (!current_room.private_room && !current_room.join_code.empty()) {
+        room_name = tr("Room: %1").arg(QString::fromStdString(current_room.join_code));
+    }
+    room_lede->setText(tr("%1 · %2 · %n player(s)", nullptr,
+                          static_cast<int>(current_room.players.size())).arg(mode, room_name));
+    room_empty->hide();
+    const auto& friends = controller->Friends();
+    for (const auto& person : current_room.players) {
+        const auto matches = [&person](const Api::Friend& entry) { return entry.pid == person.pid; };
+        const auto friend_entry = std::find_if(friends.friends.begin(), friends.friends.end(), matches);
+        const bool is_friend = friend_entry != friends.friends.end();
+        const bool is_me = person.pid == Common::OnlineAccount::GetPid();
+        const bool received = std::any_of(friends.requests.begin(), friends.requests.end(), matches);
+        const bool sent = std::any_of(friends.sent.begin(), friends.sent.end(), matches);
+        auto* row = Card(nullptr, "OnlineRow");
+        auto* avatar = new QLabel(row);
+        avatar->setFixedSize(kRowAvatarSize, kRowAvatarSize);
+        avatar->setPixmap(AvatarFor(person, kRowAvatarSize));
+        auto* name = Text(QString::fromStdString(person.name), "strong", row);
+        auto* badge = BadgeLabel(14, row);
+        SetBadge(badge, is_friend ? friend_entry->tick : std::string{});
+        auto* description = Text(is_me ? tr("You") : QString::fromStdString(person.device), "faint", row);
+        auto* identity = new QVBoxLayout;
+        identity->setSpacing(3);
+        identity->addLayout(NameWithBadge(name, badge));
+        identity->addWidget(description);
+        auto* view = Button(tr("View profile"), "line", row);
+        connect(view, &QPushButton::clicked, this, [this, username = person.name] {
+            OpenProfileOnWebsite(QString::fromStdString(username));
+        });
+        auto* layout = new QHBoxLayout(row);
+        layout->setContentsMargins(18, 16, 18, 16);
+        layout->setSpacing(12);
+        layout->addWidget(avatar);
+        layout->addLayout(identity, 1);
+        layout->addWidget(view);
+        if (!is_me) {
+            const QString label = is_friend ? tr("Friends") : sent ? tr("Request sent")
+                                  : received ? tr("Accept request") : tr("Add friend");
+            auto* action = Button(label, "primary", row);
+            action->setEnabled(!is_friend && !sent);
+            connect(action, &QPushButton::clicked, this, [this, pid = person.pid, received, action] {
+                action->setEnabled(false);
+                RunAsync([pid, received] {
+                    return received ? Api::AcceptFriend(pid) : Api::AddFriendByPid(pid);
+                }, [this, button = QPointer<QPushButton>(action)](const QString& error) {
+                    if (button) {
+                        button->setEnabled(!error.isEmpty());
+                        if (error.isEmpty()) {
+                            button->setText(tr("Done"));
+                        }
+                    }
+                    ShowMessage(error.isEmpty() ? tr("Saved.") : error, !error.isEmpty());
+                });
+            });
+            layout->addWidget(action);
+        }
+        room_rows->addWidget(row);
+    }
+}
+
+void OnlineAccountDialog::SetFavorite(u64 pid, bool favorite) {
+    if (!favorite_updates.insert(pid).second) {
+        return;
+    }
+    ShowFriendDetail();
+    RunAsync([pid, favorite] { return Api::SetFriendFavorite(pid, favorite); },
+        [this, pid](const QString& error) {
+            favorite_updates.erase(pid);
+            ShowFriendDetail();
+            if (!error.isEmpty()) {
+                ShowMessage(error, true);
+            }
+        });
 }
 
 QWidget* OnlineAccountDialog::BuildFriendsPage() {
@@ -1290,6 +1519,13 @@ QWidget* OnlineAccountDialog::BuildFriendDetail(QWidget* parent) {
     detail_name = Text(QString{}, "name", card);
     detail_name->setWordWrap(false);
     detail_badge = BadgeLabel(18, card);
+    detail_favorite = Button(QStringLiteral("☆"), "ghost", card);
+    detail_favorite->setObjectName(QStringLiteral("OnlineFavorite"));
+    connect(detail_favorite, &QPushButton::clicked, this, [this] {
+        if (const auto* person = SelectedFriend()) {
+            SetFavorite(person->pid, !person->favorite);
+        }
+    });
     detail_code = Text(QString{}, "faint", card);
     detail_code->setTextInteractionFlags(Qt::TextSelectableByMouse);
     detail_code->setAlignment(Qt::AlignCenter);
@@ -1304,6 +1540,7 @@ QWidget* OnlineAccountDialog::BuildFriendDetail(QWidget* parent) {
     name_row->addStretch(1);
     name_row->addWidget(detail_name);
     name_row->addWidget(detail_badge, 0, Qt::AlignVCenter);
+    name_row->addWidget(detail_favorite, 0, Qt::AlignVCenter);
     name_row->addStretch(1);
 
     auto* view = Button(tr("View profile"), "primary", card);
@@ -1387,6 +1624,12 @@ void OnlineAccountDialog::ShowFriendDetail() {
     detail_name->setText(QFontMetrics(detail_name->font()).elidedText(name, Qt::ElideRight, 190));
     detail_name->setToolTip(name);
     SetBadge(detail_badge, person->tick);
+    detail_favorite->setText(person->favorite ? QStringLiteral("★") : QStringLiteral("☆"));
+    const QString favorite_label = person->favorite ? tr("Remove from favorites")
+                                                   : tr("Add to favorites");
+    detail_favorite->setToolTip(favorite_label);
+    detail_favorite->setAccessibleName(favorite_label);
+    detail_favorite->setEnabled(!favorite_updates.contains(person->pid));
     detail_code->setText(QString::fromStdString(person->friend_code));
 
     const QString game = controller->ResolveGameName(person->app_id, person->app_name);
@@ -1717,6 +1960,11 @@ void OnlineAccountDialog::OnLinkStateChanged() {
     UpdateRequests();
     UpdateCounts();
     LoadProfileFields();
+    current_room = {};
+    activity_account = 0;
+    activity_title.clear();
+    UpdateCurrentRoom();
+    RefreshActivity();
 }
 
 void OnlineAccountDialog::ShowMessage(const QString& text, bool error) {
@@ -2040,6 +2288,15 @@ void OnlineAccountDialog::ShowFriendMenu(const QPoint& pos) {
         QGuiApplication::clipboard()->setText(code);
         ShowMessage(tr("Friend code copied."));
     });
+    const auto& friends = controller->Friends().friends;
+    const auto person = std::find_if(friends.begin(), friends.end(),
+        [pid](const Api::Friend& entry) { return entry.pid == pid; });
+    if (person != friends.end()) {
+        const bool favorite = person->favorite;
+        auto* action = menu.addAction(favorite ? tr("Remove from favorites") : tr("Add to favorites"),
+            this, [this, pid, favorite] { SetFavorite(pid, !favorite); });
+        action->setEnabled(!favorite_updates.contains(pid));
+    }
     menu.addSeparator();
     menu.addAction(tr("Remove friend…"), this, [this, pid, name] { RemoveFriend(pid, name); });
     menu.exec(friends_list->viewport()->mapToGlobal(pos));
