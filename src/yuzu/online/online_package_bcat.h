@@ -129,8 +129,11 @@ inline Contents ReadPackage(std::span<const unsigned char> bytes) {
 // in HashFileName. The new folder is fully written next to the old one, then swapped in with
 // two renames; on any failure the previous cache is left (or put back) in place.
 inline void Install(std::span<const unsigned char> bytes, const std::filesystem::path& target,
-                    std::string_view hash) {
+                    std::string_view hash, std::string_view required_file = {}) {
     const auto contents = ReadPackage(bytes);
+    if (!required_file.empty() && !contents.contains(std::string{required_file})) {
+        throw std::runtime_error("Required BCAT file is missing");
+    }
 
     std::lock_guard lock{InstallMutex};
     const auto stage = StagePath(target);

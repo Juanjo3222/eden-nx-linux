@@ -8,6 +8,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include "common/common_types.h"
@@ -22,7 +23,9 @@ namespace Features {
 inline constexpr bool GameInvitations = false;
 inline constexpr bool Lobbies = false;      // current lobby and recently met players
 inline constexpr bool CloudSaves = false;   // per-title saves and the ACNH island backup
-inline constexpr bool BcatSeeds = false;    // schedule seeds and delivery packages
+inline constexpr bool SupportsBcatSeed(u64 title_id) {
+    return title_id == 0x01003BC0000A0000ULL || title_id == 0x0100F8F0000A2000ULL;
+}
 inline constexpr bool SharePosts = false;
 inline constexpr bool PlayHistory = false;
 inline constexpr bool Catalogs = false;     // signed game and patch catalogs
@@ -269,11 +272,14 @@ std::string ReportPlayer(u64 pid, const std::string& reason, const std::string& 
 void PushPresence(s32 status, const std::string& app_field, const std::string& title_id,
                   const std::string& game);
 
-// Not offered by the server yet (Features::BcatSeeds): empty at once.
-std::vector<u8> DownloadBcatSeed(const std::string& title_id_hex);
+struct BcatSeed {
+    std::vector<u8> bytes;
+    std::string sha256;
+    bool already_current = false;
+};
 
-// Lowercase hex SHA-256 of the given bytes.
-std::string HashBcatSeedHex(const std::vector<u8>& data);
+// A missing result means the download failed; it does not invalidate the local cache.
+std::optional<BcatSeed> DownloadBcatSeed(u64 title_id, std::string_view installed_hash);
 
 // Public. Maps lowercase-hex title id -> players currently in that game.
 std::map<std::string, int> GetOnlineCounts();

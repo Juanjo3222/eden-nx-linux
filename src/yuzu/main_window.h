@@ -641,7 +641,6 @@ private:
     void OnlineByamlMarkSkipped(u64 title_id) const;
     bool OnlineByamlDownload(u64 title_id);
     void RunOnlineByamlDownloadWithProgress(u64 title_id);
-    void SilentlyDownloadOnlineByaml(u64 title_id);
 
     OnlineController* online_controller = nullptr;
     OnlineToast* online_toast = nullptr;
@@ -664,7 +663,6 @@ private:
     u64 online_playtime_program_id = 0;
     std::string online_game_name;
     std::string online_game_icon_base64;
-    bool online_bcat_autodownload_done = false;
     bool online_main_window_closing = false;
 
 protected:

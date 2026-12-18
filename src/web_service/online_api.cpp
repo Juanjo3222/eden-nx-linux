@@ -1381,14 +1381,88 @@ std::vector<LobbyPlayer> GetRecentPlayers() {
     return {};
 }
 
-std::vector<u8> DownloadBcatSeed(const std::string&) {
-    return {};
+namespace {
+
+constexpr std::size_t MaxBcatManifestSize = 4096;
+constexpr std::size_t MaxBcatPackageSize = 32 * 1024 * 1024;
+
+bool IsLowercaseSha256(std::string_view value) {
+    return value.size() == 64 && value.find_first_not_of("0123456789abcdef") ==
+                                     std::string_view::npos;
 }
 
-std::string HashBcatSeedHex(const std::vector<u8>& data) {
-    const auto digest =
-        Sha256(std::string_view{reinterpret_cast<const char*>(data.data()), data.size()});
-    return Common::HexToString(digest, false);
+std::optional<std::string> GetBcatResponse(httplib::Client& client,
+                                           const std::string& path, const char* accept,
+                                           std::size_t max_size) {
+    std::string body;
+    const httplib::Headers headers{{"Accept", accept}, {"User-Agent", UserAgent()}};
+    const auto response = client.Get(
+        path, headers, [](const httplib::Response& response) { return response.status == 200; },
+        [&](const char* data, std::size_t length) {
+            if (length > max_size - body.size()) {
+                return false;
+            }
+            body.append(data, length);
+            return true;
+        });
+    if (!response || response->status != 200 || body.empty()) {
+        return std::nullopt;
+    }
+    return body;
+}
+
+} // namespace
+
+std::optional<BcatSeed> DownloadBcatSeed(u64 title_id, std::string_view installed_hash) {
+    if (!Features::SupportsBcatSeed(title_id)) {
+        return std::nullopt;
+    }
+
+    // This public endpoint takes no account token. Do not use account URL overrides.
+    httplib::Client client{CanonicalUrl};
+    Configure(client, ShortTimeoutSeconds);
+    const auto title = fmt::format("{:016x}", title_id);
+    const auto base_path = "/api/bcat/v1/titles/" + title;
+    const auto body =
+        GetBcatResponse(client, base_path + "/manifest", "application/json", MaxBcatManifestSize);
+    if (!body) {
+        LOG_WARNING(WebService, "BCAT: could not fetch the manifest for {}", title);
+        return std::nullopt;
+    }
+
+    const auto manifest = nlohmann::json::parse(*body, nullptr, false);
+    if (!manifest.is_object()) {
+        LOG_WARNING(WebService, "BCAT: invalid manifest for {}", title);
+        return std::nullopt;
+    }
+    const auto manifest_title = JsonValue<std::string>(manifest, "title_id", {});
+    const auto version = JsonValue<std::string>(manifest, "version", {});
+    const auto digest = JsonValue<std::string>(manifest, "sha256", {});
+    const auto package_path = base_path + "/packages/" + version;
+    const auto size_field = manifest.find("size");
+    if (manifest_title != title || !IsLowercaseSha256(digest) || version != digest ||
+        JsonValue<std::string>(manifest, "package_url", {}) != package_path ||
+        size_field == manifest.end() || !size_field->is_number_unsigned()) {
+        LOG_WARNING(WebService, "BCAT: rejected the manifest for {}", title);
+        return std::nullopt;
+    }
+    const auto size = size_field->get<u64>();
+    if (size == 0 || size > MaxBcatPackageSize) {
+        LOG_WARNING(WebService, "BCAT: invalid package size for {}", title);
+        return std::nullopt;
+    }
+    if (digest == installed_hash) {
+        return BcatSeed{{}, digest, true};
+    }
+
+    const auto package =
+        GetBcatResponse(client, package_path, "application/zip", static_cast<std::size_t>(size));
+    if (!package || package->size() != size ||
+        Common::HexToString(Sha256(*package), false) != digest) {
+        LOG_WARNING(WebService, "BCAT: package download or integrity check failed for {}", title);
+        return std::nullopt;
+    }
+    return BcatSeed{std::vector<u8>(package->begin(), package->end()), digest};
 }
 
 std::optional<std::vector<u8>> PullSave(const std::string&) {

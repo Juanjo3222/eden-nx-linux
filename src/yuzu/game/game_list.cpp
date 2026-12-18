@@ -30,7 +30,6 @@
 #include "qt_common/config/uisettings.h"
 #include "qt_common/qt_common.h"
 #include "qt_common/util/game.h"
-#include "yuzu/online/online_bcat_titles.h"
 #include "web_service/online_api.h"
 #include "yuzu/compatibility_list.h"
 #include "yuzu/game/game_list.h"
@@ -728,8 +727,7 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
         context_menu.addAction(tr("Open Transferable Pipeline Cache"));
     QAction* ryujinx = context_menu.addAction(tr("Link to Ryujinx"));
     QAction* download_online_schedule = nullptr;
-    if (WebService::OnlineApi::Features::BcatSeeds &&
-        Online::BcatTitles::IsBcatTitle(program_id)) {
+    if (WebService::OnlineApi::Features::SupportsBcatSeed(program_id)) {
         download_online_schedule = context_menu.addAction(tr("Download Online Data"));
     }
     QAction* install_ssbu_mods = nullptr;
