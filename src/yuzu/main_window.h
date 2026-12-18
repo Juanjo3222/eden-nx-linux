@@ -194,9 +194,7 @@ public:
     void OnlineCheckFirewall();
     void OnlineExplainGate();
     bool online_gate_explained = false;
-    bool OnlineByamlRequired(u64 title_id) const;
     bool OnlineByamlInstalled(u64 title_id) const;
-    bool OnlineByamlSkipped(u64 title_id) const;
 
 signals:
 
@@ -638,8 +636,8 @@ private:
     void OnlineOnClose();
     void OnlineAfterShutdownOnClose();
     void SyncOnlineHistory();
-    void OnlineByamlMarkSkipped(u64 title_id) const;
-    bool OnlineByamlDownload(u64 title_id);
+    enum class BcatRefreshResult { NotPublished, Current, Installed, Failed };
+    BcatRefreshResult OnlineByamlDownload(u64 title_id);
     void RunOnlineByamlDownloadWithProgress(u64 title_id);
 
     OnlineController* online_controller = nullptr;

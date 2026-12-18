@@ -23,9 +23,6 @@ namespace Features {
 inline constexpr bool GameInvitations = false;
 inline constexpr bool Lobbies = false;      // current lobby and recently met players
 inline constexpr bool CloudSaves = false;   // per-title saves and the ACNH island backup
-inline constexpr bool SupportsBcatSeed(u64 title_id) {
-    return title_id == 0x01003BC0000A0000ULL || title_id == 0x0100F8F0000A2000ULL;
-}
 inline constexpr bool SharePosts = false;
 inline constexpr bool PlayHistory = false;
 inline constexpr bool Catalogs = false;     // signed game and patch catalogs
@@ -272,13 +269,15 @@ std::string ReportPlayer(u64 pid, const std::string& reason, const std::string& 
 void PushPresence(s32 status, const std::string& app_field, const std::string& title_id,
                   const std::string& game);
 
+enum class BcatSeedStatus { NotPublished, Current, Downloaded };
+
 struct BcatSeed {
+    BcatSeedStatus status;
     std::vector<u8> bytes;
     std::string sha256;
-    bool already_current = false;
 };
 
-// A missing result means the download failed; it does not invalidate the local cache.
+// A missing result means a request failed, not that the title has no published package.
 std::optional<BcatSeed> DownloadBcatSeed(u64 title_id, std::string_view installed_hash);
 
 // Public. Maps lowercase-hex title id -> players currently in that game.

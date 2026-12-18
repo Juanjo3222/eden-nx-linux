@@ -88,17 +88,9 @@ using namespace Online::BcatTitles;
 constexpr u64 kSplatoon3 = Splatoon3;
 static_assert(kSplatoon3 == Online::Splatoon3Bcat::TitleId);
 
-bool IsOnlinePackageBcatTitle(u64 title_id) {
-    return IsPackage(title_id);
-}
-
 std::filesystem::path BcatDir(const std::string& title_id_hex) {
     return Common::FS::GetEdenPath(Common::FS::EdenPath::NANDDir) /
            fmt::format("system/save/bcat/{}", title_id_hex);
-}
-
-std::filesystem::path ByamlSkipPath() {
-    return Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "online_byaml_skip.txt";
 }
 
 [[maybe_unused]] std::filesystem::path OnlineByamlHashPath(const std::string& title_id_hex) {
@@ -913,83 +905,71 @@ void MainWindow::SyncOnlineHistory() {
 // ---------------------------------------------------------------------------------------------
 // BCAT (online schedules / delivery packages)
 
-bool MainWindow::OnlineByamlRequired(u64 title_id) const {
-    return WebService::OnlineApi::Features::SupportsBcatSeed(title_id);
-}
-
 bool MainWindow::OnlineByamlInstalled(u64 title_id) const {
     const auto bcat_dir = BcatDir(fmt::format("{:016X}", title_id));
     if (title_id == kSplatoon3) {
         return Online::Splatoon3Bcat::IsInstalled(bcat_dir);
     }
-    if (IsOnlinePackageBcatTitle(title_id)) {
-        std::error_code ec;
-        for (auto it = std::filesystem::recursive_directory_iterator(bcat_dir, ec);
-             !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
-            if (it->is_regular_file(ec) && it->path().filename() != ".online_bcat_hash") {
-                return true;
-            }
-        }
-        return false;
+    std::error_code ec;
+    if (IsSplatoon2(title_id)) {
+        return std::filesystem::is_regular_file(bcat_dir / "vsdata/VSSetting_0.byaml", ec);
     }
-    return std::filesystem::exists(bcat_dir / "vsdata/VSSetting_0.byaml");
-}
-
-bool MainWindow::OnlineByamlSkipped(u64 title_id) const {
-    std::ifstream file{ByamlSkipPath()};
-    if (!file) {
-        return false;
-    }
-    const auto needle = fmt::format("{:016X}", title_id);
-    std::string line;
-    while (std::getline(file, line)) {
-        if (line == needle) {
+    for (auto it = std::filesystem::recursive_directory_iterator(bcat_dir, ec);
+         !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+        if (it->is_regular_file(ec) &&
+            it->path().filename() != std::filesystem::path{Online::PackageBcat::HashFileName}) {
             return true;
         }
     }
     return false;
 }
 
-void MainWindow::OnlineByamlMarkSkipped(u64 title_id) const {
-    std::ofstream file{ByamlSkipPath(), std::ios::app};
-    if (file) {
-        file << fmt::format("{:016X}", title_id) << "\n";
-    }
-}
-
 // Runs on a worker before boot or while the game is closed.
-bool MainWindow::OnlineByamlDownload(u64 title_id) {
+MainWindow::BcatRefreshResult MainWindow::OnlineByamlDownload(u64 title_id) {
 #ifdef ENABLE_WEB_SERVICE
-    if (!OnlineByamlRequired(title_id)) {
-        return false;
+    if (title_id == 0) {
+        return BcatRefreshResult::NotPublished;
     }
 
+    using WebService::OnlineApi::BcatSeedStatus;
     const auto title = fmt::format("{:016X}", title_id);
     const auto cache = BcatDir(title);
     Online::PackageBcat::RecoverInterrupted(cache);
-    const auto active_hash = OnlineByamlInstalled(title_id) ? OnlineByamlReadHash(title)
-                                                           : std::string{};
+    auto active_hash = OnlineByamlReadHash(title);
+    if (!active_hash.empty() && !OnlineByamlInstalled(title_id)) {
+        active_hash.clear();
+    }
     const auto seed = WebService::OnlineApi::DownloadBcatSeed(title_id, active_hash);
     if (!seed) {
-        return false;
+        return BcatRefreshResult::Failed;
     }
-    if (seed->already_current) {
-        LOG_DEBUG(Frontend, "Online BCAT: cache is current for {}", title);
-        return true;
+    if (seed->status == BcatSeedStatus::NotPublished) {
+        return BcatRefreshResult::NotPublished;
+    }
+    if (seed->status == BcatSeedStatus::Current) {
+        return BcatRefreshResult::Current;
     }
 
     try {
-        Online::PackageBcat::Install(seed->bytes, cache, seed->sha256,
-                                    "vsdata/VSSetting_0.byaml");
+        if (title_id == kSplatoon3) {
+            // Keep the region and file validation used for Splatoon 3's delivery format.
+            if (!Online::Splatoon3Bcat::Install(seed->bytes, cache)) {
+                return BcatRefreshResult::Current;
+            }
+        } else {
+            const std::string_view required_file =
+                IsSplatoon2(title_id) ? "vsdata/VSSetting_0.byaml" : "";
+            Online::PackageBcat::Install(seed->bytes, cache, seed->sha256, required_file);
+        }
         LOG_INFO(Frontend, "Online BCAT: installed for {}", title);
-        return true;
+        return BcatRefreshResult::Installed;
     } catch (const std::exception& error) {
         LOG_ERROR(Frontend, "Online BCAT: kept the previous cache for {}: {}", title, error.what());
-        return false;
+        return BcatRefreshResult::Failed;
     }
 #else
     (void)title_id;
-    return false;
+    return BcatRefreshResult::NotPublished;
 #endif
 }
 
@@ -1007,12 +987,21 @@ void MainWindow::RunOnlineByamlDownloadWithProgress(u64 title_id) {
     }
     progress.close();
 
-    if (future.result()) {
+    switch (future.result()) {
+    case BcatRefreshResult::NotPublished:
+        QMessageBox::information(this, tr("Online"),
+                                 tr("No online data is published for this game."));
+        break;
+    case BcatRefreshResult::Current:
+        QMessageBox::information(this, tr("Online"), tr("Online data is already up to date."));
+        break;
+    case BcatRefreshResult::Installed:
         QMessageBox::information(this, tr("Online"), tr("Online data installed."));
-    } else {
+        break;
+    case BcatRefreshResult::Failed:
         QMessageBox::warning(this, tr("Online"),
-                             tr("Failed to download the online data. You can try again later "
-                                "via right-click on the game."));
+                             tr("Could not update the online data. Your previous data was kept."));
+        break;
     }
 #else
     (void)title_id;
@@ -1020,7 +1009,7 @@ void MainWindow::RunOnlineByamlDownloadWithProgress(u64 title_id) {
 }
 
 void MainWindow::OnlineByamlDownloadFromMenu(u64 title_id) {
-    if (!OnlineByamlRequired(title_id)) {
+    if (title_id == 0) {
         return;
     }
     if (QtCommon::system->IsPoweredOn()) {
@@ -1191,44 +1180,17 @@ void MainWindow::OnlineInstallSsbuMods(u64 title_id) {
 
 void MainWindow::OfferOnlineByamlDownload(u64 title_id) {
 #ifdef ENABLE_WEB_SERVICE
-    if (!Settings::values.enable_online.GetValue() || !OnlineByamlRequired(title_id) ||
-        OnlineByamlSkipped(title_id) ||
+    if (!Settings::values.enable_online.GetValue() || title_id == 0 ||
         QtCommon::system->IsPoweredOn()) {
         return;
     }
-    if (OnlineByamlInstalled(title_id)) {
-        // Refresh before the game opens the cache, but keep running if Pando is unavailable.
-        auto future =
-            QtConcurrent::run([this, title_id] { return OnlineByamlDownload(title_id); });
-        while (!future.isFinished()) {
-            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        return;
-    }
 
-    QMessageBox ask(this);
-    ask.setWindowTitle(tr("Online"));
-    ask.setText(tr("This game needs its online schedule."));
-    ask.setInformativeText(
-        tr("This file (stage/mode/festival schedules) is required to play online and is NOT "
-           "included with the emulator. It can be downloaded from the Online servers and "
-           "installed automatically.\n\nYou can also download it later by right-clicking the "
-           "game."));
-    QPushButton* yes_button = ask.addButton(tr("Yes, download"), QMessageBox::AcceptRole);
-    ask.addButton(tr("No"), QMessageBox::RejectRole);
-    QPushButton* skip_button = ask.addButton(tr("Don't ask again"), QMessageBox::DestructiveRole);
-    ask.setDefaultButton(yes_button);
-    ask.exec();
-
-    if (ask.clickedButton() == skip_button) {
-        OnlineByamlMarkSkipped(title_id);
-        return;
+    // A missing package is normal. Check before the game opens its cache, without prompting.
+    auto future = QtConcurrent::run([this, title_id] { return OnlineByamlDownload(title_id); });
+    while (!future.isFinished()) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    if (ask.clickedButton() != yes_button) {
-        return;
-    }
-    RunOnlineByamlDownloadWithProgress(title_id);
 #else
     (void)title_id;
 #endif

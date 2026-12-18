@@ -727,9 +727,11 @@ void GameList::AddGamePopup(QMenu& context_menu, u64 program_id, const std::stri
         context_menu.addAction(tr("Open Transferable Pipeline Cache"));
     QAction* ryujinx = context_menu.addAction(tr("Link to Ryujinx"));
     QAction* download_online_schedule = nullptr;
-    if (WebService::OnlineApi::Features::SupportsBcatSeed(program_id)) {
+#ifdef ENABLE_WEB_SERVICE
+    if (program_id != 0) {
         download_online_schedule = context_menu.addAction(tr("Download Online Data"));
     }
+#endif
     QAction* install_ssbu_mods = nullptr;
     if (program_id == 0x01006A800016E000ULL) {
         install_ssbu_mods = context_menu.addAction(tr("Install/Update SSBU Online Mods"));
