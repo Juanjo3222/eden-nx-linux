@@ -252,6 +252,8 @@ add_executable(yuzu
 
     online/online_account_dialog.cpp
     online/online_account_dialog.h
+    online/online_games_widget.cpp
+    online/online_games_widget.h
     online/online_bcat_titles.h
     online/online_controller.cpp
     online/online_controller.h

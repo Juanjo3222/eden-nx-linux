@@ -279,6 +279,22 @@ std::string HashBcatSeedHex(const std::vector<u8>& data);
 std::map<std::string, int> GetOnlineCounts();
 std::optional<std::map<std::string, int>> QueryOnlineCounts();
 
+struct OnlineGame {
+    std::string title_id;
+    std::string name;
+    std::string icon_path;
+    int players = 0;
+};
+
+struct OnlineGameList {
+    bool ok = false;
+    std::string error;
+    std::vector<OnlineGame> games;
+};
+
+OnlineGameList GetOnlineGames();
+std::vector<u8> DownloadOnlineGameIcon(const std::string& path);
+
 // Not served by this network: 0.
 int GetNzpOnlineCount();
 

@@ -48,7 +48,10 @@ public:
 
     // create_account: the website offers to make an account first when nobody is signed in
     // there; a signed-in visitor just approves Eden, as with a plain sign-in.
-    void SignIn(bool create_account = false);
+    void SignIn(bool create_account = false, bool open_browser = true);
+    const QString& SignInUrl() const {
+        return pending_sign_in_url;
+    }
     bool SignInInProgress() const {
         return signing_in;
     }
@@ -111,6 +114,7 @@ private:
     std::set<u64> last_known_requests;
     bool first_poll = true; // suppresses a notification burst for every friend online at boot
     bool signing_in = false;
+    QString pending_sign_in_url;
     bool was_linked = false;
 
     WebService::OnlineApi::Me account;

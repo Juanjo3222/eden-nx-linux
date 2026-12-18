@@ -60,6 +60,26 @@ int main() {
         }
         Require(Api::Detail::ParseOnlineCounts(json::parse(R"({"counts":{}})")).empty(),
                 "An empty successful response differs from a network failure");
+
+        json catalog = {{"games", json::array()}};
+        for (int index = 0; index < 50; ++index) {
+            const auto title = "01000000000000" + std::string(index < 10 ? "0" : "") + std::to_string(index);
+            catalog["games"].push_back({{"title_id", title}, {"name", "Server game " + std::to_string(index)},
+                {"icon_path", "/api/game-icon/" + title + ".jpg?v=123"}, {"players", index}});
+        }
+        const auto online_games = Api::Detail::ParseOnlineGames(catalog);
+        Require(online_games.ok && online_games.games.size() == 50,
+                "Accept a server catalog without a local game list");
+        Require(online_games.games[49].name == "Server game 49" && online_games.games[49].players == 49,
+                "Keep each server name and count attached to its title");
+        catalog["games"][0]["icon_path"] = catalog["games"][1]["icon_path"];
+        bool mismatched_artwork = false;
+        try {
+            Api::Detail::ParseOnlineGames(catalog);
+        } catch (const std::exception&) {
+            mismatched_artwork = true;
+        }
+        Require(mismatched_artwork, "Never attach a different game's artwork");
         std::cout << "Online activity tests passed\n";
         return 0;
     } catch (const std::exception& error) {

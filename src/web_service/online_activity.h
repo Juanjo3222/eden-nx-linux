@@ -78,6 +78,41 @@ inline CurrentRoom ParseCurrentRoom(const nlohmann::json& response, u64 own_pid,
     return room;
 }
 
+inline OnlineGameList ParseOnlineGames(const nlohmann::json& response) {
+    OnlineGameList result;
+    const auto& games = response.at("games");
+    if (!games.is_array()) {
+        throw std::invalid_argument("Online games must be an array");
+    }
+    std::map<std::string, bool> known;
+    for (const auto& entry : games) {
+        OnlineGame game;
+        game.title_id = LowerTitle(entry.at("title_id").get<std::string>());
+        game.name = entry.at("name").get<std::string>();
+        game.icon_path = entry.at("icon_path").get<std::string>();
+        const auto& count = entry.at("players");
+        if (game.title_id.size() != 16 ||
+            !std::all_of(game.title_id.begin(), game.title_id.end(),
+                         [](unsigned char character) { return std::isxdigit(character); }) ||
+            !known.emplace(game.title_id, true).second || !count.is_number_integer() ||
+            count.get<s64>() < 0 || count.get<s64>() > std::numeric_limits<int>::max()) {
+            throw std::invalid_argument("Invalid online game entry");
+        }
+        game.players = count.get<int>();
+        const std::string icon_prefix = "/api/game-icon/" + game.title_id + ".jpg?v=";
+        if (!game.icon_path.empty() &&
+            (!game.icon_path.starts_with(icon_prefix) ||
+             game.icon_path.size() == icon_prefix.size() ||
+             !std::all_of(game.icon_path.begin() + icon_prefix.size(), game.icon_path.end(),
+                          [](unsigned char character) { return std::isdigit(character); }))) {
+            throw std::invalid_argument("Game artwork must match its server title ID");
+        }
+        result.games.push_back(std::move(game));
+    }
+    result.ok = true;
+    return result;
+}
+
 inline std::map<std::string, int> ParseOnlineCounts(const nlohmann::json& response) {
     std::map<std::string, int> result;
     const auto& counts = response.at("counts");

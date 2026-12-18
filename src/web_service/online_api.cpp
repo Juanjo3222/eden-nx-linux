@@ -1290,6 +1290,45 @@ std::optional<std::map<std::string, int>> QueryOnlineCounts() {
     }
 }
 
+OnlineGameList GetOnlineGames() {
+    OnlineGameList games;
+    const auto result = Send("GET", "/api/online-games", {}, {});
+    if (!result || result->status != 200) {
+        games.error = "Could not load the online games. Retrying shortly.";
+        return games;
+    }
+    try {
+        return Detail::ParseOnlineGames(nlohmann::json::parse(result->body));
+    } catch (const std::exception& error) {
+        games.error = "The server returned an unexpected game list.";
+        LOG_WARNING(WebService, "GetOnlineGames: {}", error.what());
+    }
+    return games;
+}
+
+std::vector<u8> DownloadOnlineGameIcon(const std::string& path) {
+    if (!path.starts_with("/api/game-icon/") || path.find("..") != std::string::npos ||
+        path.find_first_of("\r\n#") != std::string::npos) {
+        return {};
+    }
+    httplib::Client client{BaseUrl()};
+    Configure(client, 12);
+    std::vector<u8> image;
+    constexpr std::size_t max_icon_size = 4 * 1024 * 1024;
+    const auto result = client.Get(path, BaseHeaders(), [&image](const char* data, std::size_t size) {
+        if (size > max_icon_size - image.size()) {
+            return false;
+        }
+        image.insert(image.end(), data, data + size);
+        return true;
+    });
+    if (!result || result->status != 200 || image.size() < 3 ||
+        image[0] != 0xff || image[1] != 0xd8 || image[2] != 0xff) {
+        return {};
+    }
+    return image;
+}
+
 int GetNzpOnlineCount() {
     return 0;
 }

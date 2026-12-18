@@ -43,6 +43,7 @@
 #include <QStyle>
 #include <QStyledItemDelegate>
 #include <QUrl>
+#include <QUrlQuery>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 
@@ -52,6 +53,7 @@
 #include "qt_common/config/uisettings.h"
 #include "yuzu/online/online_account_dialog.h"
 #include "yuzu/online/online_controller.h"
+#include "yuzu/online/online_games_widget.h"
 #include "yuzu/online/online_ui.h"
 
 namespace Api = WebService::OnlineApi;
@@ -360,7 +362,7 @@ QHBoxLayout* NameWithBadge(QLabel* name, QLabel* badge) {
 }
 
 // Line icons for the rail, drawn like the website's (24-unit box, 1.7 stroke, round ends).
-enum class NavGlyph { Friends, Requests, AddFriend, Profile, CurrentRoom };
+enum class NavGlyph { Friends, Requests, AddFriend, Profile, CurrentRoom, Games };
 
 QPixmap NavIconPixmap(NavGlyph glyph, const QColor& color, int size, qreal ratio) {
     QPixmap pixmap(qRound(size * ratio), qRound(size * ratio));
@@ -376,6 +378,13 @@ QPixmap NavIconPixmap(NavGlyph glyph, const QColor& color, int size, qreal ratio
     painter.setBrush(Qt::NoBrush);
 
     switch (glyph) {
+    case NavGlyph::Games:
+        painter.drawRoundedRect(QRectF(2.5, 7, 19, 12), 4, 4);
+        painter.drawLine(QPointF(6, 13), QPointF(12, 13));
+        painter.drawLine(QPointF(9, 10), QPointF(9, 16));
+        painter.drawEllipse(QPointF(16, 11.5), 0.7, 0.7);
+        painter.drawEllipse(QPointF(18.5, 14), 0.7, 0.7);
+        break;
     case NavGlyph::CurrentRoom:
         painter.drawRoundedRect(QRectF(3, 4, 18, 13), 2.5, 2.5);
         painter.drawLine(QPointF(8, 21), QPointF(16, 21));
@@ -727,10 +736,14 @@ OnlineAccountDialog::OnlineAccountDialog(OnlineController* controller_,
             [this](const QString& message) { ShowMessage(message); });
     connect(controller, &OnlineController::SignInUrlReady, this, [this](const QString& url) {
         sign_in_url = url;
-        welcome_browser_options->show();
+        reopen_sign_in_link->show();
+        if (copy_sign_in_when_ready) {
+            CopySignInLink();
+        }
     });
     connect(controller, &OnlineController::SignInFinished, this, [this] {
         sign_in_url.clear();
+        copy_sign_in_when_ready = false;
         SetWaitingForBrowser(false);
     });
 
@@ -771,6 +784,8 @@ void OnlineAccountDialog::ShowPage(int page) {
     if (page == kProfilePage) {
         LoadProfileFields();
     } else if (page == kCurrentRoomPage) {
+        RefreshActivity();
+    } else if (page == kGamesPage) {
         RefreshActivity();
     }
 }
@@ -993,24 +1008,23 @@ QWidget* OnlineAccountDialog::BuildWelcome() {
         controller->SignIn(/*create_account=*/true);
     });
 
-    // Shown once the browser was asked to open, in case it didn't or the tab got closed.
+    // The manual path uses the same live authorization attempt and loopback callback.
     welcome_browser_options = new QWidget(column);
-    auto* retry = Button(tr("Open the page again"), "ghost", welcome_browser_options);
-    auto* copy = Button(tr("Copy the link"), "ghost", welcome_browser_options);
-    connect(retry, &QPushButton::clicked, this,
+    auto* help = Text(tr("Having trouble? Copy this link into your browser."), "faint",
+                      welcome_browser_options);
+    help->setAlignment(Qt::AlignCenter);
+    reopen_sign_in_link = Button(tr("Open the page again"), "ghost", welcome_browser_options);
+    copy_sign_in_link = Button(tr("Copy sign-in link"), "line", welcome_browser_options);
+    connect(reopen_sign_in_link, &QPushButton::clicked, this,
             [this] { QDesktopServices::openUrl(QUrl(sign_in_url)); });
-    connect(copy, &QPushButton::clicked, this, [this] {
-        QGuiApplication::clipboard()->setText(sign_in_url);
-        ShowMessage(tr("Link copied. Paste it in your browser."));
-    });
-    auto* options = new QHBoxLayout(welcome_browser_options);
+    connect(copy_sign_in_link, &QPushButton::clicked, this, &OnlineAccountDialog::CopySignInLink);
+    auto* options = new QVBoxLayout(welcome_browser_options);
     options->setContentsMargins(0, 0, 0, 0);
-    options->addStretch(1);
-    options->addWidget(retry);
-    options->addWidget(Text(QStringLiteral("·"), "faint", welcome_browser_options));
-    options->addWidget(copy);
-    options->addStretch(1);
-    welcome_browser_options->hide();
+    options->setSpacing(8);
+    options->addWidget(help);
+    options->addWidget(copy_sign_in_link);
+    options->addWidget(reopen_sign_in_link);
+    reopen_sign_in_link->hide();
 
     welcome_notice = Text(QString{}, "muted", column);
     welcome_notice->setAlignment(Qt::AlignCenter);
@@ -1031,7 +1045,7 @@ QWidget* OnlineAccountDialog::BuildWelcome() {
     layout->addWidget(sign_in_button);
     layout->addSpacing(10);
     layout->addWidget(create_button);
-    layout->addSpacing(14);
+    layout->addSpacing(24);
     layout->addWidget(welcome_browser_options);
     layout->addWidget(welcome_notice);
     layout->addSpacing(22);
@@ -1043,6 +1057,29 @@ QWidget* OnlineAccountDialog::BuildWelcome() {
     outer->addWidget(column, 0, Qt::AlignHCenter);
     outer->addStretch(1);
     return page;
+}
+
+void OnlineAccountDialog::CopySignInLink() {
+    if (sign_in_url.isEmpty()) {
+        copy_sign_in_when_ready = true;
+        copy_sign_in_link->setEnabled(false);
+        copy_sign_in_link->setText(tr("Preparing link…"));
+        SetWaitingForBrowser(true);
+        if (!controller->SignInInProgress()) {
+            controller->SignIn(/*create_account=*/true, /*open_browser=*/false);
+        }
+        return;
+    }
+    QUrl url(sign_in_url);
+    QUrlQuery query(url);
+    query.removeAllQueryItems(QStringLiteral("signup"));
+    query.addQueryItem(QStringLiteral("signup"), QStringLiteral("1"));
+    url.setQuery(query);
+    QGuiApplication::clipboard()->setText(url.toString(QUrl::FullyEncoded));
+    copy_sign_in_when_ready = false;
+    copy_sign_in_link->setEnabled(true);
+    copy_sign_in_link->setText(tr("Copy sign-in link"));
+    ShowMessage(tr("Link copied. Paste it in your browser and keep Eden open."));
 }
 
 void OnlineAccountDialog::SetWaitingForBrowser(bool waiting) {
@@ -1058,7 +1095,9 @@ void OnlineAccountDialog::SetWaitingForBrowser(bool waiting) {
     } else {
         dots_timer.stop();
         welcome_dots->SetPhase(-1);
-        welcome_browser_options->hide();
+        reopen_sign_in_link->hide();
+        copy_sign_in_link->setEnabled(true);
+        copy_sign_in_link->setText(tr("Copy sign-in link"));
     }
 }
 
@@ -1090,6 +1129,7 @@ QWidget* OnlineAccountDialog::BuildRail() {
     };
     const NavigationItem navigation[] = {
         {kFriendsPage, tr("Friends"), NavGlyph::Friends},
+        {kGamesPage, tr("Games"), NavGlyph::Games},
         {kCurrentRoomPage, tr("Current Room"), NavGlyph::CurrentRoom},
         {kRequestsPage, tr("Requests"), NavGlyph::Requests},
         {kAddFriendPage, tr("Add a friend"), NavGlyph::AddFriend},
@@ -1180,6 +1220,7 @@ QWidget* OnlineAccountDialog::BuildSignedIn() {
     pages->addWidget(BuildAddFriendPage());
     pages->addWidget(BuildProfilePage());
     pages->addWidget(BuildCurrentRoomPage());
+    pages->addWidget(BuildGamesPage());
 
     message_label = new QLabel(page);
     message_label->setObjectName(QStringLiteral("OnlineBanner"));
@@ -1198,6 +1239,19 @@ QWidget* OnlineAccountDialog::BuildSignedIn() {
     layout->setSpacing(0);
     layout->addWidget(BuildRail());
     layout->addLayout(body, 1);
+    return page;
+}
+
+QWidget* OnlineAccountDialog::BuildGamesPage() {
+    auto* page = new QWidget;
+    auto* header = PageHeader(tr("Games"), nullptr,
+        tr("Live activity across Pando, on Eden and Nintendo Switch."), nullptr, page);
+    games_widget = new OnlineGamesWidget(page);
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(22);
+    layout->addWidget(header);
+    layout->addWidget(games_widget, 1);
     return page;
 }
 
@@ -1237,7 +1291,7 @@ void OnlineAccountDialog::RefreshActivity() {
 
     struct Activity {
         std::optional<int> latency;
-        std::optional<std::map<std::string, int>> counts;
+        Api::OnlineGameList games;
         Api::CurrentRoom room;
     };
     auto* task = new QFutureWatcher<Activity>(this);
@@ -1251,16 +1305,14 @@ void OnlineAccountDialog::RefreshActivity() {
         }
         connection_status->setText(result.latency ? tr("Connected · %1 ms").arg(*result.latency)
                                                  : tr("Server unreachable"));
-        online_counts = std::move(result.counts);
         qint64 total = 0;
-        if (online_counts) {
-            for (const auto& [game, count] : *online_counts) {
-                total += count;
-            }
+        for (const auto& game : result.games.games) {
+            total += game.players;
         }
-        game_count_button->setText(online_counts ? tr("%1 playing online").arg(total)
+        game_count_button->setText(result.games.ok ? tr("%1 playing online").arg(total)
                                                  : tr("Player count unavailable"));
-        game_count_button->setEnabled(online_counts.has_value());
+        game_count_button->setEnabled(true);
+        games_widget->SetGames(std::move(result.games));
         activity_account = account;
         activity_title = title;
         current_room = std::move(result.room);
@@ -1269,7 +1321,7 @@ void OnlineAccountDialog::RefreshActivity() {
     task->setFuture(QtConcurrent::run([account, title] {
         Activity result;
         result.latency = Api::PingBackend();
-        result.counts = Api::QueryOnlineCounts();
+        result.games = Api::GetOnlineGames();
         if (account != 0) {
             result.room = Api::GetCurrentRoom(title);
         }
@@ -1278,21 +1330,7 @@ void OnlineAccountDialog::RefreshActivity() {
 }
 
 void OnlineAccountDialog::ShowGameCounts() {
-    if (!online_counts) {
-        return;
-    }
-    QMenu menu(this);
-    menu.addSection(tr("Players by game"));
-    for (const auto& [title, count] : *online_counts) {
-        const std::string hint = title == "01006a800016e000" ? "Super Smash Bros. Ultimate"
-                                 : title == "0100152000022000" ? "Mario Kart 8 Deluxe" : title;
-        const auto name = controller->ResolveGameName(title, hint);
-        menu.addAction(tr("%1 · %2 playing").arg(name).arg(count))->setEnabled(false);
-    }
-    if (online_counts->empty()) {
-        menu.addAction(tr("No players in games right now."))->setEnabled(false);
-    }
-    menu.exec(game_count_button->mapToGlobal(QPoint(0, game_count_button->height())));
+    ShowPage(kGamesPage);
 }
 
 void OnlineAccountDialog::UpdateCurrentRoom() {
@@ -1953,6 +1991,8 @@ QWidget* OnlineAccountDialog::BuildProfilePage() {
 
 void OnlineAccountDialog::OnLinkStateChanged() {
     const bool linked = Common::OnlineAccount::IsLinked();
+    sign_in_url = controller->SignInUrl();
+    reopen_sign_in_link->setVisible(!sign_in_url.isEmpty());
     root->setCurrentIndex(linked ? 1 : 0);
     if (!linked) {
         avatars.clear();

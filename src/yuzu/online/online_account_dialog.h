@@ -28,6 +28,7 @@ class QStackedWidget;
 class QVBoxLayout;
 class OnlineController;
 class OnlineLinkDots;
+class OnlineGamesWidget;
 
 namespace Core {
 class System;
@@ -46,6 +47,7 @@ public:
     static constexpr int kAddFriendPage = 2;
     static constexpr int kProfilePage = 3;
     static constexpr int kCurrentRoomPage = 4;
+    static constexpr int kGamesPage = 5;
 
     explicit OnlineAccountDialog(OnlineController* controller, Core::System& system,
                                    QWidget* parent = nullptr, int initial_page = kHomePage);
@@ -67,11 +69,13 @@ private:
     QWidget* BuildAddFriendPage();
     QWidget* BuildProfilePage();
     QWidget* BuildCurrentRoomPage();
+    QWidget* BuildGamesPage();
     void ApplyStyle();
 
     // State
     void OnLinkStateChanged();
     void SetWaitingForBrowser(bool waiting);
+    void CopySignInLink();
     void UpdateAccount();
     void UpdateFriends();
     void UpdateRequests();
@@ -122,6 +126,9 @@ private:
     QWidget* welcome_browser_options = nullptr;
     QLabel* welcome_notice = nullptr;
     QString sign_in_url;
+    QPushButton* copy_sign_in_link = nullptr;
+    QPushButton* reopen_sign_in_link = nullptr;
+    bool copy_sign_in_when_ready = false;
     QTimer dots_timer;
     int dots_phase = 0;
 
@@ -134,7 +141,7 @@ private:
     QLabel* me_status = nullptr;
     QLabel* connection_status = nullptr;
     QPushButton* game_count_button = nullptr;
-    std::optional<std::map<std::string, int>> online_counts;
+    OnlineGamesWidget* games_widget = nullptr;
     bool activity_loading = false;
     u64 activity_account = 0;
     std::string activity_title;

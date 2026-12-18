@@ -153,7 +153,7 @@ int OnlineController::PendingRequests() const {
     return friends.ok ? static_cast<int>(friends.requests.size()) : account.pending_requests;
 }
 
-void OnlineController::SignIn(bool create_account) {
+void OnlineController::SignIn(bool create_account, bool open_browser) {
 #ifdef ENABLE_WEB_SERVICE
     if (signing_in) {
         emit StatusChanged(tr("Finish signing in in your browser, then come back here."));
@@ -163,15 +163,20 @@ void OnlineController::SignIn(bool create_account) {
     emit StatusChanged(tr("Finish signing in in your browser, then come back here."));
 
     QPointer<OnlineController> self(this);
-    std::thread{[self, create_account] {
-        const auto open_url = [self](const std::string& url) {
+    std::thread{[self, create_account, open_browser] {
+        const auto open_url = [self, open_browser](const std::string& url) {
             if (!self) {
                 return;
             }
             QMetaObject::invokeMethod(
                 self.data(),
-                [self, url] {
+                [self, url, open_browser] {
                     if (!self) {
+                        return;
+                    }
+                    self->pending_sign_in_url = QString::fromStdString(url);
+                    emit self->SignInUrlReady(self->pending_sign_in_url);
+                    if (!open_browser) {
                         return;
                     }
 #ifdef __linux__
@@ -183,7 +188,6 @@ void OnlineController::SignIn(bool create_account) {
                     const bool ok = QDesktopServices::openUrl(QUrl(QString::fromStdString(url)));
 #endif
                     LOG_INFO(Frontend, "[Online] Opened the connect page in the browser: {}", ok);
-                    emit self->SignInUrlReady(QString::fromStdString(url));
                 },
                 Qt::QueuedConnection);
         };
@@ -201,6 +205,7 @@ void OnlineController::SignIn(bool create_account) {
                 }
                 OnlineController& c = *self;
                 c.signing_in = false;
+                c.pending_sign_in_url.clear();
                 if (!result.ok) {
                     emit c.SignInFinished();
                     emit c.StatusChanged(result.cancelled ? tr("Sign-in cancelled.")
