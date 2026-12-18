@@ -1015,11 +1015,13 @@ QWidget* OnlineAccountDialog::BuildWelcome() {
     help->setAlignment(Qt::AlignCenter);
     reopen_sign_in_link = Button(tr("Open the page again"), "ghost", welcome_browser_options);
     copy_sign_in_link = Button(tr("Copy sign-in link"), "line", welcome_browser_options);
+    copy_sign_in_link->setFixedHeight(44);
     connect(reopen_sign_in_link, &QPushButton::clicked, this,
             [this] { QDesktopServices::openUrl(QUrl(sign_in_url)); });
     connect(copy_sign_in_link, &QPushButton::clicked, this, &OnlineAccountDialog::CopySignInLink);
     auto* options = new QVBoxLayout(welcome_browser_options);
-    options->setContentsMargins(0, 0, 0, 0);
+    options->setContentsMargins(0, 0, 0, 4);
+    options->setSizeConstraint(QLayout::SetMinimumSize);
     options->setSpacing(8);
     options->addWidget(help);
     options->addWidget(copy_sign_in_link);
