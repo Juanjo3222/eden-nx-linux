@@ -847,6 +847,7 @@ void OnlineAccountDialog::ApplyStyle() {
             min-height: 28px; min-width: 28px; max-width: 28px;
             padding: 0; border-radius: 14px; font-size: 20px; color: $accentink$;
         }
+        #OnlineWindow QPushButton#OnlineFavorite:disabled { color: $ink3$; }
         #OnlineWindow QPushButton[kind="primary"] {
             background: $ink$; color: $onink$; border: none;
         }
@@ -925,6 +926,7 @@ void OnlineAccountDialog::ApplyStyle() {
         }
         #OnlineWindow QMenu::item { padding: 8px 18px; border-radius: 6px; }
         #OnlineWindow QMenu::item:selected { background: $line2$; }
+        #OnlineWindow QMenu::item:disabled { color: $ink2$; }
         #OnlineWindow QMenu::separator { height: 1px; background: $line2$; margin: 5px 8px; }
         #OnlineWindow QMessageBox { background: $raised$; }
         #OnlineWindow QToolTip {
@@ -1081,21 +1083,29 @@ QWidget* OnlineAccountDialog::BuildRail() {
     nav->setExclusive(true);
     auto* links = new QVBoxLayout;
     links->setSpacing(2);
-    const QString labels[] = {tr("Friends"), tr("Requests"), tr("Add a friend"), tr("Profile"),
-                               tr("Current Room")};
-    const NavGlyph glyphs[] = {NavGlyph::Friends, NavGlyph::Requests, NavGlyph::AddFriend,
-                               NavGlyph::Profile, NavGlyph::CurrentRoom};
-    for (int i = 0; i < static_cast<int>(std::size(labels)); ++i) {
-        auto* link = new QPushButton(QStringLiteral(" ") + labels[i], rail);
+    struct NavigationItem {
+        int page;
+        QString label;
+        NavGlyph glyph;
+    };
+    const NavigationItem navigation[] = {
+        {kFriendsPage, tr("Friends"), NavGlyph::Friends},
+        {kCurrentRoomPage, tr("Current Room"), NavGlyph::CurrentRoom},
+        {kRequestsPage, tr("Requests"), NavGlyph::Requests},
+        {kAddFriendPage, tr("Add a friend"), NavGlyph::AddFriend},
+        {kProfilePage, tr("Profile"), NavGlyph::Profile},
+    };
+    for (const auto& entry : navigation) {
+        auto* link = new QPushButton(QStringLiteral(" ") + entry.label, rail);
         link->setObjectName(QStringLiteral("OnlineNavButton"));
-        link->setIcon(NavIcon(glyphs[i], devicePixelRatioF()));
+        link->setIcon(NavIcon(entry.glyph, devicePixelRatioF()));
         link->setIconSize(QSize(18, 18));
         link->setCheckable(true);
         link->setCursor(Qt::PointingHandCursor);
         link->setAutoDefault(false);
-        nav->addButton(link, i);
+        nav->addButton(link, entry.page);
         links->addWidget(link);
-        if (i == kRequestsPage) {
+        if (entry.page == kRequestsPage) {
             requests_badge = new QLabel(link);
             requests_badge->setObjectName(QStringLiteral("OnlineBadge"));
             requests_badge->setAlignment(Qt::AlignCenter);
@@ -1621,7 +1631,7 @@ void OnlineAccountDialog::ShowFriendDetail() {
     detail_avatar->setPixmap(avatar);
 
     const QString name = QString::fromStdString(person->name);
-    detail_name->setText(QFontMetrics(detail_name->font()).elidedText(name, Qt::ElideRight, 190));
+    detail_name->setText(QFontMetrics(detail_name->font()).elidedText(name, Qt::ElideRight, 150));
     detail_name->setToolTip(name);
     SetBadge(detail_badge, person->tick);
     detail_favorite->setText(person->favorite ? QStringLiteral("★") : QStringLiteral("☆"));
