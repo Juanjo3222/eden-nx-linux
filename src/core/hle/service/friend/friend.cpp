@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 #include <mutex>
@@ -281,6 +282,10 @@ FriendImpl MakeFriend(const Common::OnlineFriends::Entry& entry, u64 requested_i
 
     const auto blob = std::min(entry.app_field.size(), out.presence.app_key_value.size());
     std::memcpy(out.presence.app_key_value.data(), entry.app_field.data(), blob);
+    static std::atomic<bool> logged_guest_presence{false};
+    if (blob != 0 && !logged_guest_presence.exchange(true, std::memory_order_relaxed)) {
+        LOG_INFO(Service_Friend, "[Online] Friend presence metadata copied to guest");
+    }
 
     out.is_valid = 1;
     return out;
@@ -924,11 +929,11 @@ void IFriendService::UpdateUserPresence(HLERequestContext& ctx) {
                      "OnlinePlay (raw status floors at Online otherwise)");
         }
         Common::OnlineFriends::SetLocalPresence(status, app_field);
-        LOG_INFO(Service_Friend, "[Online] UpdateUserPresence status={} -> {} app_field={}",
-                 presence.status, status,
-                 Common::HexToString(
-                     std::span{reinterpret_cast<const u8*>(app_field.data()), app_field.size()},
-                     false));
+        static std::atomic<bool> logged_local_presence{false};
+        if (!app_field.empty() &&
+            !logged_local_presence.exchange(true, std::memory_order_relaxed)) {
+            LOG_INFO(Service_Friend, "[Online] Local presence contains game metadata");
+        }
     } else {
         LOG_WARNING(Service_Friend, "UpdateUserPresence called with no presence buffer");
     }

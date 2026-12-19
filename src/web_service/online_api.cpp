@@ -952,6 +952,27 @@ Friend ParseFriend(const nlohmann::json& json) {
     return out;
 }
 
+void LogFriendPresencePoll(std::size_t announced, std::size_t decoded) {
+    using Clock = std::chrono::steady_clock;
+    using Counts = std::array<std::size_t, 2>;
+    static std::mutex mutex;
+    static std::optional<Counts> last_counts;
+    static Clock::time_point last_log;
+    constexpr auto cooldown = std::chrono::seconds{30};
+
+    const Counts counts{announced, decoded};
+    std::lock_guard lock{mutex};
+    const auto now = Clock::now();
+    if (last_counts && (*last_counts == counts || now - last_log < cooldown)) {
+        return;
+    }
+
+    last_counts = counts;
+    last_log = now;
+    LOG_INFO(WebService, "[Online] Friend presence poll: announced={} decoded={}", announced,
+             decoded);
+}
+
 void FillAvatars(std::vector<Friend>& people) {
     for (auto& person : people) {
         const auto picture = GetAvatar(person.pid, person.avatar_version);
@@ -989,24 +1010,41 @@ FriendList GetFriends() {
 
     try {
         const auto json = nlohmann::json::parse(result->body);
-        const auto read = [&json](const char* key, std::vector<Friend>& into) {
+        std::size_t announced = 0;
+        std::size_t decoded = 0;
+        const auto read = [&](const char* key, std::vector<Friend>& into, bool measure = false) {
             const auto it = json.find(key);
             if (it == json.end() || !it->is_array()) {
                 return;
             }
             for (const auto& entry : *it) {
                 if (entry.is_object()) {
-                    into.push_back(ParseFriend(entry));
+                    auto parsed = ParseFriend(entry);
+                    if (measure) {
+                        const auto presence = entry.find("presence");
+                        if (presence != entry.end() && presence->is_object() &&
+                            JsonValue<std::string>(*presence, "status", {}) == "online") {
+                            const auto field = presence->find("app_field");
+                            if (field != presence->end() && !field->is_null()) {
+                                ++announced;
+                            }
+                        }
+                        if (!parsed.app_field.empty()) {
+                            ++decoded;
+                        }
+                    }
+                    into.push_back(std::move(parsed));
                 }
             }
         };
-        read("friends", out.friends);
+        read("friends", out.friends, true);
         read("requests", out.requests);
         read("sent", out.sent);
+        LogFriendPresencePoll(announced, decoded);
         out.ok = true;
-    } catch (const nlohmann::json::exception& e) {
+    } catch (const nlohmann::json::exception&) {
         out.error = "The server returned an unexpected friends list.";
-        LOG_WARNING(WebService, "GetFriends: {}", e.what());
+        LOG_WARNING(WebService, "GetFriends: unexpected friends response");
         return out;
     }
 
