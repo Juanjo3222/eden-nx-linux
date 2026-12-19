@@ -36,6 +36,7 @@
 #include "common/string_util.h"
 #include "web_service/online_api.h"
 #include "web_service/online_activity.h"
+#include "web_service/online_app_field.h"
 
 #if __has_include("web_service/online_secrets.h")
 #include "web_service/online_secrets.h"
@@ -944,6 +945,7 @@ Friend ParseFriend(const nlohmann::json& json) {
             out.since = JsonValue<std::string>(*presence, "since", {});
             out.where = JsonValue<std::string>(*presence, "where", {});
             out.device = JsonValue<std::string>(*presence, "app", {});
+            out.app_field = Detail::ParsePresenceAppField(*presence);
             out.presence_status = out.app_id.empty() ? 1 : 2;
         }
     }
