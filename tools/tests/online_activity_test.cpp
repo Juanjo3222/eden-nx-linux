@@ -34,8 +34,13 @@ void TestProfileBadges() {
             "Founders should retain the gold badge");
 }
 
+void TestPresenceAppField();
+void TestPresenceEventParser();
+
 int main() {
     try {
+        TestPresenceEventParser();
+        TestPresenceAppField();
         TestProfileBadges();
 
         auto response = json::parse(R"({"games":[{
