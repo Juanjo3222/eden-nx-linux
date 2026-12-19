@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -37,6 +38,7 @@
 #include "web_service/online_api.h"
 #include "web_service/online_activity.h"
 #include "web_service/online_app_field.h"
+#include "web_service/presence_event_parser.h"
 
 #if __has_include("web_service/online_secrets.h")
 #include "web_service/online_secrets.h"
@@ -919,6 +921,80 @@ void PushProfileName(const std::string& name) {
     (void)name;
 }
 
+PresenceWatchResult WatchPresenceEvents(u64 generation, const std::atomic_bool& cancelled,
+                                         std::atomic_bool& refresh) {
+    using namespace std::chrono_literals;
+    constexpr auto failure_delay = 10s;
+    constexpr auto disabled_delay = 5min;
+    constexpr auto healthy_delay = 2s;
+    // Unlike other development API calls, SSE never forwards the account token
+    // to an overridden host, including loopback.
+    if (BaseUrl() != CanonicalUrl) {
+        return {disabled_delay, false};
+    }
+
+    const auto current = [&] {
+        return !cancelled.load() && generation == Common::OnlineAccount::GetGeneration();
+    };
+    const auto token = Common::OnlineAccount::GetToken();
+    if (token.empty() || !current()) {
+        return {disabled_delay, false};
+    }
+
+    httplib::Client client{CanonicalUrl};
+    Configure(client, ShortTimeoutSeconds);
+    client.set_read_timeout(32s);
+    client.set_max_timeout(36s);
+    auto headers = BaseHeaders();
+    headers.erase("Accept");
+    headers.emplace("Accept", "text/event-stream");
+    headers.emplace("Authorization", "Bearer " + token);
+    Detail::PresenceEventParser parser;
+    auto retry = failure_delay;
+    bool healthy = false;
+
+    const auto response_handler = [&](const httplib::Response& response) {
+        if (response.status == 429) {
+            const auto value = response.get_header_value("Retry-After");
+            int seconds = 0;
+            const auto end = value.data() + value.size();
+            const auto [parsed, error] = std::from_chars(value.data(), end, seconds);
+            if (error == std::errc{} && parsed == end && seconds > 0) {
+                retry = std::chrono::seconds{std::clamp(seconds, 1, 300)};
+            } else {
+                retry = 30s;
+            }
+            return false;
+        }
+        if (response.status != 200) {
+            return false;
+        }
+        const auto type = response.get_header_value("Content-Type");
+        const auto media_type = std::string_view{type}.substr(0, type.find(';'));
+        if (media_type != "text/event-stream" || !current()) {
+            return false;
+        }
+        retry = healthy_delay;
+        healthy = true;
+        // A refresh on reconnect also catches changes made in the gap.
+        refresh.store(true);
+        return true;
+    };
+    const auto receiver = [&](const char* bytes, std::size_t len) {
+        if (!current()) {
+            return false;
+        }
+        if (!parser.Feed(std::string_view{bytes, len}, [&] { refresh.store(true); })) {
+            retry = failure_delay;
+            healthy = false;
+            return false;
+        }
+        return true;
+    };
+    static_cast<void>(client.Get("/api/presence/events", headers, response_handler, receiver));
+    return {retry, healthy};
+}
+
 // ---- Friends ----------------------------------------------------------------------------------
 
 namespace {
@@ -945,7 +1021,9 @@ Friend ParseFriend(const nlohmann::json& json) {
             out.since = JsonValue<std::string>(*presence, "since", {});
             out.where = JsonValue<std::string>(*presence, "where", {});
             out.device = JsonValue<std::string>(*presence, "app", {});
-            out.app_field = Detail::ParsePresenceAppField(*presence);
+            if (!out.app_id.empty()) {
+                out.app_field = Detail::ParsePresenceAppField(*presence);
+            }
             out.presence_status = out.app_id.empty() ? 1 : 2;
         }
     }
@@ -1010,6 +1088,11 @@ FriendList GetFriends() {
 
     try {
         const auto json = nlohmann::json::parse(result->body);
+        if (!json.is_object() || json.find("friends") == json.end() ||
+            !json["friends"].is_array()) {
+            out.error = "The server returned an unexpected friends list.";
+            return out;
+        }
         std::size_t announced = 0;
         std::size_t decoded = 0;
         const auto read = [&](const char* key, std::vector<Friend>& into, bool measure = false) {

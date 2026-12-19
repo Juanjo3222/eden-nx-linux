@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <atomic>
+#include <chrono>
 #include <functional>
 #include <map>
 #include <optional>
@@ -172,6 +174,14 @@ struct FriendList {
 // Friends, incoming and sent requests. Fills image_base64 from the avatar cache (fetching what is
 // missing or outdated), so the first call after a change may take a little longer.
 FriendList GetFriends();
+
+// One bounded canonical-origin SSE request; events only mark the cache dirty.
+struct PresenceWatchResult {
+    std::chrono::seconds minimum_retry{};
+    bool healthy = false;
+};
+PresenceWatchResult WatchPresenceEvents(u64 generation, const std::atomic_bool& cancelled,
+                                         std::atomic_bool& refresh);
 
 // All return an empty string on success, else a message fit to show the user.
 std::string AddFriendByCode(const std::string& friend_code);

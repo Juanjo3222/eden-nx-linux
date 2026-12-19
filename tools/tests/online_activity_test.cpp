@@ -14,8 +14,11 @@ void Require(bool condition, const char* message) {
     }
 }
 
+void TestPresenceEventParser();
+
 int main() {
     try {
+        TestPresenceEventParser();
         auto response = json::parse(R"({"games":[{
             "titles":["01006A800016E000"],"roomsAvailable":true,
             "lobbies":[

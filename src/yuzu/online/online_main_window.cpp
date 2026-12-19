@@ -820,7 +820,8 @@ void MainWindow::OnlineOnEmulationStopped() {
     play_time_manager->Stop();
     Online::OnlineTuning::SetActive(false);
     SyncOnlineHistory();
-    Common::OnlineFriends::SetLocalStatus(Common::OnlineFriends::PresenceOnline);
+    // A later game must not publish the room announcement of a stopped title.
+    Common::OnlineFriends::SetLocalPresence(Common::OnlineFriends::PresenceOnline, {});
 
 #ifdef ENABLE_WEB_SERVICE
     WebService::NplnPatchCatalog::EndGame();

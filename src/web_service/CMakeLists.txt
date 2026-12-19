@@ -40,7 +40,9 @@ target_link_libraries(web_service PRIVATE common network nlohmann_json::nlohmann
 find_package(OpenSSL REQUIRED)
 target_link_libraries(web_service PRIVATE OpenSSL::SSL OpenSSL::Crypto)
 
-add_executable(online_activity_tests EXCLUDE_FROM_ALL ../../tools/tests/online_activity_test.cpp)
+add_executable(online_activity_tests EXCLUDE_FROM_ALL
+    ../../tools/tests/online_activity_test.cpp
+    ../../tools/tests/presence_event_parser_test.cpp)
 set_target_properties(online_activity_tests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/tests")
 target_include_directories(online_activity_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
