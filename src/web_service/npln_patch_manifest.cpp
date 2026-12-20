@@ -219,9 +219,7 @@ void TitleIndexState::Remember(const TitleIndex& index) {
     if (index.revision < revision || (index.revision == revision && index.etag != etag)) {
         throw std::runtime_error("Title index revision rollback or conflict rejected");
     }
-    for (const auto& [title, enabled] : index.titles) {
-        titles[title] = enabled;
-    }
+    titles = index.titles;
     revision = index.revision;
     etag = index.etag;
 }

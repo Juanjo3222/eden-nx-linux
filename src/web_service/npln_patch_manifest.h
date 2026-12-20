@@ -43,7 +43,7 @@ struct TitleIndex {
     std::map<std::uint64_t, bool> titles;
 };
 
-// Omission preserves earlier discovery information. Only a signed explicit entry changes it.
+// Each signed Pando index replaces the complete discovery snapshot.
 class TitleIndexState {
 public:
     void Remember(const TitleIndex& index);

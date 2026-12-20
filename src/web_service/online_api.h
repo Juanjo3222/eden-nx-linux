@@ -25,7 +25,7 @@ inline constexpr bool CloudSaves = false;   // per-title saves and the ACNH isla
 inline constexpr bool BcatSeeds = false;    // schedule seeds and delivery packages
 inline constexpr bool SharePosts = false;
 inline constexpr bool PlayHistory = false;
-inline constexpr bool Catalogs = false;     // signed game and patch catalogs
+inline constexpr bool Catalogs = false;     // legacy game requirements; Pando NPLN is independent
 } // namespace Features
 
 // Website pages the emulator links to.

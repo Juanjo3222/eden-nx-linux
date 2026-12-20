@@ -15,6 +15,7 @@ add_library(web_service STATIC
     online_api.h
     online_activity.h
     online_badge.h
+    npln_catalog_transport.h
     npln_patch_catalog.cpp
     npln_patch_catalog.h
     npln_patch_manifest.cpp
@@ -46,3 +47,11 @@ set_target_properties(online_activity_tests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/tests")
 target_include_directories(online_activity_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(online_activity_tests PRIVATE nlohmann_json::nlohmann_json)
+
+add_executable(npln_catalog_tests EXCLUDE_FROM_ALL
+    ../../tools/tests/npln_catalog_test.cpp
+    npln_patch_manifest.cpp)
+set_target_properties(npln_catalog_tests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/tests")
+target_include_directories(npln_catalog_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(npln_catalog_tests PRIVATE nlohmann_json::nlohmann_json OpenSSL::Crypto)

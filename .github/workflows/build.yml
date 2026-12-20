@@ -6,6 +6,12 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Candidate version embedded in the artifact; does not publish a release'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -54,12 +60,25 @@ jobs:
           arch: x64
 
       - name: Configure
+        env:
+          CANDIDATE_VERSION: ${{ inputs.version }}
         shell: pwsh
         run: |
           $env:VULKAN_SDK = (Get-ChildItem C:/VulkanSDK | Select-Object -First 1).FullName
+          $candidateVersion = $env:CANDIDATE_VERSION
+          if (-not $candidateVersion) {
+            $candidateVersion = if ('${{ github.ref_type }}' -eq 'tag') {
+              '${{ github.ref_name }}'
+            } else {
+              'dev-${{ github.sha }}'.Substring(0, 14)
+            }
+          }
+          if ($candidateVersion -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') {
+            throw 'Invalid candidate version'
+          }
           cmake -S . -B build -G Ninja `
             -DCMAKE_BUILD_TYPE=Release `
-            "-DNX_VERSION=$(if ('${{ github.ref_type }}' -eq 'tag') { '${{ github.ref_name }}' } else { 'dev-${{ github.sha }}'.Substring(0, 14) })" `
+            "-DNX_VERSION=$candidateVersion" `
             "-DCMAKE_C_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Z7" `
             "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Z7" `
             -DYUZU_TESTS=OFF `
@@ -72,6 +91,14 @@ jobs:
           cmake --build build --target online_activity_tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./build/tests/online_activity_tests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test NPLN catalog discovery and caching
+        shell: pwsh
+        run: |
+          cmake --build build --target npln_catalog_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./build/tests/npln_catalog_tests.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build

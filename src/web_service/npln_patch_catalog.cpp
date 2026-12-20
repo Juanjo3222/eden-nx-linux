@@ -17,6 +17,7 @@
 #include "common/fs/path_util.h"
 #include "common/logging.h"
 #include "web_service/online_api.h"
+#include "web_service/npln_catalog_transport.h"
 #include "web_service/npln_patch_catalog.h"
 #include "web_service/npln_patch_manifest.h"
 #include "web_service/npln_patch_state.h"
@@ -28,7 +29,6 @@
 namespace WebService::NplnPatchCatalog {
 namespace {
 
-constexpr std::string_view PublicKey = "LAI+Pi+GZtj3p4DpNM5ORBraw1cbZCVSMFgUmAVWNeA=";
 constexpr std::size_t MaxDocument = 1024 * 1024;
 constexpr auto RefreshInterval = std::chrono::minutes(15);
 
@@ -37,6 +37,8 @@ struct State {
     std::once_flag initialized;
     PatchState patches;
     TitleIndexState index;
+    ConditionalCatalogResponse title_index_response;
+    std::map<std::string, ConditionalCatalogResponse> manifest_responses;
     std::once_flag index_started;
     std::shared_future<void> index_check;
     std::chrono::steady_clock::time_point index_deadline;
@@ -56,7 +58,7 @@ std::int64_t Now() {
 }
 
 std::filesystem::path CachePath() {
-    return Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "online-npln-patches" /
+    return Common::FS::GetEdenPath(Common::FS::EdenPath::CacheDir) / "pando-npln-v1" /
            "catalog-v1.json";
 }
 
@@ -74,7 +76,7 @@ void LoadVerifiedFile(const std::filesystem::path& path) {
         std::string envelope(MaxDocument + 1, '\0');
         input.read(envelope.data(), static_cast<std::streamsize>(envelope.size()));
         envelope.resize(static_cast<std::size_t>(input.gcount()));
-        const auto manifest = VerifyManifest(envelope, std::string(PublicKey), Now(), true);
+        const auto manifest = VerifyManifest(envelope, std::string(PandoPublicKey), Now(), true);
         auto& state = Cache();
         std::scoped_lock lock(state.mutex);
         state.patches.Remember(manifest);
@@ -101,7 +103,7 @@ void LoadCache() {
         LOG_WARNING(WebService, "[Online] NPLN patch archive unavailable: {}", error.what());
     }
 
-    // Replay signed discovery history in revision order so partial lists preserve known titles.
+    // Restore the most recent verified Pando snapshot, including an empty catalog.
     try {
         std::vector<TitleIndex> indexes;
         const auto directory = CachePath().parent_path() / "title-index";
@@ -115,7 +117,7 @@ void LoadCache() {
                     std::string body(MaxDocument + 1, '\0');
                     input.read(body.data(), static_cast<std::streamsize>(body.size()));
                     body.resize(static_cast<std::size_t>(input.gcount()));
-                    indexes.push_back(VerifyTitleIndex(body, std::string(PublicKey), Now(), true));
+                    indexes.push_back(VerifyTitleIndex(body, std::string(PandoPublicKey), Now(), true));
                 } catch (const std::exception& error) {
                     LOG_WARNING(WebService, "[Online] NPLN title index cache rejected: {}",
                                 error.what());
@@ -132,7 +134,7 @@ void LoadCache() {
                     error.what());
     }
 
-    // Also import the cache written by the first catalog trial.
+    // The aggregate cache belongs to the same Pando authority and cache namespace.
     LoadVerifiedFile(CachePath());
 }
 
@@ -170,10 +172,6 @@ void DownloadTitleIndex() {
     try {
         auto& state = Cache();
         std::call_once(state.initialized, LoadCache);
-        // The Online server has no signed patch catalog yet: keep the verified local copy.
-        if (!OnlineApi::Features::Catalogs) {
-            return;
-        }
         httplib::Client client(OnlineApi::BaseUrl());
         client.set_connection_timeout(5);
         client.set_read_timeout(5);
@@ -189,48 +187,61 @@ void DownloadTitleIndex() {
             }
         }
 #endif
-        std::string tag;
+        ConditionalCatalogResponse cached_response;
         {
             std::scoped_lock lock(state.mutex);
-            tag = state.index.Tag();
+            cached_response = state.title_index_response;
         }
-        httplib::Headers headers{{"User-Agent", "citron"},
+
+        const auto request_etag = cached_response.RequestETag(Now());
+        httplib::Headers headers{{"User-Agent", "Eden/Pando"},
                                  {"Accept", "application/json"},
                                  {"Cache-Control", "no-cache"}};
-        if (!tag.empty()) {
-            headers.emplace("If-None-Match", tag);
+        if (!request_etag.empty()) {
+            headers.emplace("If-None-Match", request_etag);
         }
+
         std::string body;
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-        const auto response = client.Get("/service-catalog/v1/npln-title-index", headers,
-                                         [&](const char* data, std::size_t length) {
-                                             if (std::chrono::steady_clock::now() >= deadline ||
-                                                 length > MaxDocument - body.size()) {
-                                                 return false;
-                                             }
-                                             body.append(data, length);
-                                             return true;
-                                         });
-        if (response && response->status == 304 && !tag.empty() && body.empty() &&
-            response->get_header_value("ETag") == tag) {
+        const auto response = client.Get(
+            std::string(TitleIndexEndpoint), headers,
+            [&](const char* data, std::size_t length) {
+                if (std::chrono::steady_clock::now() >= deadline ||
+                    length > MaxDocument - body.size()) {
+                    return false;
+                }
+
+                body.append(data, length);
+                return true;
+            });
+
+        if (response && response->status == 304 &&
+            cached_response.AcceptNotModified(request_etag, response->get_header_value("ETag"),
+                                              body, Now())) {
             LOG_INFO(WebService,
                      "[Online] NPLN title index unchanged; using verified local index");
             return;
         }
+
         if (!response || response->status != 200) {
             throw std::runtime_error("Title index download unavailable");
         }
-        const auto index = VerifyTitleIndex(body, std::string(PublicKey), Now());
-        if (response->get_header_value("ETag") != index.etag) {
-            throw std::runtime_error("Title index response tag mismatch");
-        }
+
+        const auto index = VerifyTitleIndex(body, std::string(PandoPublicKey), Now());
         std::scoped_lock lock(state.mutex);
-        auto next = state.index;
-        next.Remember(index);
-        SaveVerifiedFile(CachePath().parent_path() / "title-index" /
-                             ("revision-" + std::to_string(index.revision) + ".json"),
-                         body);
-        state.index = std::move(next);
+        auto updated_index = state.index;
+        updated_index.Remember(index);
+        state.index = std::move(updated_index);
+        state.title_index_response.Remember(response->get_header_value("ETag"), index.expires);
+
+        try {
+            SaveVerifiedFile(CachePath().parent_path() / "title-index" /
+                                 ("revision-" + std::to_string(index.revision) + ".json"),
+                             body);
+        } catch (const std::exception& error) {
+            LOG_WARNING(WebService, "[Online] NPLN title index cache write failed: {}", error.what());
+        }
+
         LOG_INFO(WebService, "[Online] NPLN title index verified, revision {}, {} titles",
                  index.revision, index.titles.size());
     } catch (const std::exception& error) {
@@ -241,9 +252,6 @@ void DownloadTitleIndex() {
 }
 
 void Download(std::uint64_t title_id, const std::string& build_id) {
-    if (!OnlineApi::Features::Catalogs) {
-        return;
-    }
     try {
         httplib::Client client(OnlineApi::BaseUrl());
         client.set_connection_timeout(5);
@@ -264,17 +272,19 @@ void Download(std::uint64_t title_id, const std::string& build_id) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
         std::string body;
         auto& state = Cache();
-        std::string tag;
+        const auto target = TargetName(title_id, build_id);
+        ConditionalCatalogResponse cached_response;
         {
             std::scoped_lock lock(state.mutex);
-            tag = state.patches.Tag(title_id, build_id);
+            cached_response = state.manifest_responses[target];
         }
-        httplib::Headers headers{{"User-Agent", "citron"}, {"Accept", "application/json"}};
-        if (!tag.empty()) {
-            headers.emplace("If-None-Match", tag);
+
+        const auto request_etag = cached_response.RequestETag(Now());
+        httplib::Headers headers{{"User-Agent", "Eden/Pando"}, {"Accept", "application/json"}};
+        if (!request_etag.empty()) {
+            headers.emplace("If-None-Match", request_etag);
         }
-        const auto endpoint = fmt::format("/service-catalog/v1/npln-patches/{:016x}/{}",
-                                          title_id, build_id);
+        const auto endpoint = fmt::format("/api/npln/v1/patches/{:016x}/{}", title_id, build_id);
         const auto response =
             client.Get(endpoint, headers,
                        [&](const char* data, std::size_t length) {
@@ -286,20 +296,27 @@ void Download(std::uint64_t title_id, const std::string& build_id) {
                            return true;
                        });
 
-        if (response && response->status == 304 && !tag.empty() &&
-            response->get_header_value("ETag") == tag) {
+        if (response && response->status == 304 &&
+            cached_response.AcceptNotModified(request_etag, response->get_header_value("ETag"),
+                                              body, Now())) {
             LOG_INFO(WebService, "[Online] NPLN patch unchanged; using verified local copy ({})",
                      TargetName(title_id, build_id));
             return;
         }
+
+        if (response && response->status == 404) {
+            LOG_INFO(WebService, "[Online] No Pando manifest published for {}", target);
+            return;
+        }
+
         if (!response || response->status != 200) {
             throw std::runtime_error("Patch catalog download unavailable");
         }
 
-        const auto manifest = VerifyManifest(body, std::string(PublicKey), Now());
+        const auto manifest = VerifyManifest(body, std::string(PandoPublicKey), Now());
         if (manifest.patches.size() != 1 || manifest.patches[0].title_id != title_id ||
             manifest.patches[0].build_id != build_id || manifest.patches[0].module != "main" ||
-            manifest.etag.empty() || response->get_header_value("ETag") != manifest.etag) {
+            manifest.etag.empty()) {
             throw std::runtime_error("Individual patch response does not match requested build");
         }
         std::scoped_lock lock(state.mutex);
@@ -313,6 +330,8 @@ void Download(std::uint64_t title_id, const std::string& build_id) {
             LOG_WARNING(WebService, "[Online] NPLN patch cache write failed: {}", error.what());
         }
         state.patches.Remember(manifest);
+        state.manifest_responses[target].Remember(response->get_header_value("ETag"), manifest.expires);
+
         LOG_INFO(WebService,
                  "[Online] NPLN patch {} v{} downloaded and verified for build {}",
                  manifest.patches[0].id, manifest.patches[0].version, build_id);
@@ -349,28 +368,7 @@ bool IsCompatibleTitle(std::uint64_t title_id) {
     std::call_once(state.initialized, LoadCache);
     std::scoped_lock lock(state.mutex);
 
-    constexpr std::array<std::uint64_t, 18> supported{{
-        0x0100C2500FC20000ULL, // Splatoon 3
-        0x010015100B514000ULL, // Super Mario Bros. Wonder
-        0x0100C9A00ECE6000ULL, // Nintendo 64 - Nintendo Classics
-        0x0100D870045B6000ULL, // NES 9.1.0
-        0x01008D300C50C000ULL, // SNES 6.0.0
-        0x0100C62011050000ULL, // Game Boy 4.1.0
-        0x010012F017576000ULL, // Game Boy Advance 3.3.0
-        0x0100B3C014BDA000ULL, // Genesis 3.1.1
-        0x0100C6F01C4F8000ULL, // METAL GEAR SOLID: Peace Walker
-        0x0100F9F00C696000ULL, // Crash Team Racing Nitro-Fueled
-        0x01006FD0080B2000ULL, // Overcooked! 2
-        0x0100A3D008C5C000ULL, // Pokémon Scarlet
-        0x01008F6008C5E000ULL, // Pokémon Violet
-        0x0100F43008C44000ULL, // Pokémon Legends: Z-A
-        0x0100453019AA8000ULL, // Xenoblade Chronicles X: Definitive Edition
-        0x0100965017338000ULL, // Super Mario Party Jamboree
-        0x0100B04011742000ULL, // Monster Hunter Rise
-        0x0100559011740000ULL, // Monster Hunter Rise (Japan/Hong Kong)
-    }};
-    return state.index.HasTitle(title_id) || state.patches.HasTitle(title_id) ||
-           std::find(supported.begin(), supported.end(), title_id) != supported.end();
+    return state.index.HasTitle(title_id);
 }
 
 void PrepareForGame(std::uint64_t title_id, const std::string& build_id) {
