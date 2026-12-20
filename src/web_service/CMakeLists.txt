@@ -55,3 +55,7 @@ set_target_properties(npln_catalog_tests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/tests")
 target_include_directories(npln_catalog_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(npln_catalog_tests PRIVATE nlohmann_json::nlohmann_json OpenSSL::Crypto)
+
+if (WIN32)
+    target_link_libraries(npln_catalog_tests PRIVATE ws2_32 crypt32)
+endif()
