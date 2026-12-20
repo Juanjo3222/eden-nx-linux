@@ -36,6 +36,7 @@
 #include "common/string_util.h"
 #include "web_service/online_api.h"
 #include "web_service/online_activity.h"
+#include "web_service/online_badge.h"
 
 #if __has_include("web_service/online_secrets.h")
 #include "web_service/online_secrets.h"
@@ -426,32 +427,6 @@ T JsonValue(const nlohmann::json& json, const char* key, T fallback) {
     }
 }
 
-// The badge next to a name, as on the website: gold for the owner and founders, silver for
-// admins, the accent color for staff and verified players.
-std::string TickFrom(const nlohmann::json& user) {
-    std::vector<std::string> tags;
-    if (const auto it = user.find("tags"); it != user.end() && it->is_array()) {
-        for (const auto& tag : *it) {
-            if (tag.is_string()) {
-                tags.push_back(tag.get<std::string>());
-            }
-        }
-    }
-    const auto has = [&tags](const char* tag) {
-        return std::find(tags.begin(), tags.end(), tag) != tags.end();
-    };
-    if (has("owner") || has("founder")) {
-        return "gold";
-    }
-    if (has("admin")) {
-        return "silver";
-    }
-    if (has("staff") || JsonValue<bool>(user, "verified", false)) {
-        return "accent";
-    }
-    return {};
-}
-
 // ---- Avatar cache --------------------------------------------------------------------------
 
 struct AvatarEntry {
@@ -777,7 +752,7 @@ Me GetMe() {
         out.bio = JsonValue<std::string>(account, "bio", {});
         out.email_verified = JsonValue<bool>(account, "email_verified", false);
         out.verified = JsonValue<bool>(account, "verified", false);
-        out.tick = TickFrom(account);
+        out.tick = Detail::ParseBadge(account);
         out.avatar_version = JsonValue<s64>(account, "avatar_version", 0);
         out.created_at = JsonValue<std::string>(account, "created_at", {});
         if (const auto presence = json.find("presence");
@@ -930,7 +905,7 @@ Friend ParseFriend(const nlohmann::json& json) {
     out.country = JsonValue<std::string>(json, "country", {});
     out.bio = JsonValue<std::string>(json, "bio", {});
     out.verified = JsonValue<bool>(json, "verified", false);
-    out.tick = TickFrom(json);
+    out.tick = Detail::ParseBadge(json);
     out.favorite = JsonValue<bool>(json, "favorite", false);
     out.avatar_version = JsonValue<s64>(json, "avatar_version", 0);
     out.last_seen = JsonValue<std::string>(json, "last_seen", {});
@@ -1124,7 +1099,7 @@ PlayerCard LookupPlayer(const std::string& query) {
         out.country = JsonValue<std::string>(user, "country", {});
         out.bio = JsonValue<std::string>(user, "bio", {});
         out.verified = JsonValue<bool>(user, "verified", false);
-        out.tick = TickFrom(user);
+        out.tick = Detail::ParseBadge(user);
         out.avatar_version = JsonValue<s64>(user, "avatar_version", 0);
         out.created_at = JsonValue<std::string>(user, "created_at", {});
         out.relation = JsonValue<std::string>(user, "relation", "none");

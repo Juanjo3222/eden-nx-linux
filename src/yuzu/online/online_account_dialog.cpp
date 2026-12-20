@@ -262,14 +262,16 @@ protected:
     }
 };
 
-// The website's verified badge: a rosette with a tick, in the site's accent, gold (owner,
-// founder) or silver (admin). Drawn in a 20x20 box like the site's SVG.
+// Match Pando's badge colors while keeping the staff badge in the theme accent.
 QColor TickColor(const QString& tick) {
     if (tick == QLatin1String("gold")) {
         return QColor(0xe8, 0xb4, 0x3a);
     }
     if (tick == QLatin1String("silver")) {
         return QColor(0xa9, 0xb0, 0xbc);
+    }
+    if (tick == QLatin1String("blue")) {
+        return QColor(0x16, 0x88, 0xd6);
     }
     return Theme::Color(Theme::Accent);
 }
@@ -317,6 +319,9 @@ QString TickLabel(const QString& tick) {
     }
     if (tick == QLatin1String("silver")) {
         return OnlineAccountDialog::tr("Admin");
+    }
+    if (tick == QLatin1String("accent")) {
+        return OnlineAccountDialog::tr("Staff");
     }
     return OnlineAccountDialog::tr("Verified");
 }

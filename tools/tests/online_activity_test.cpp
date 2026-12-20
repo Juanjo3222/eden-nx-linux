@@ -4,6 +4,7 @@
 #include <iostream>
 #include <stdexcept>
 #include "web_service/online_activity.h"
+#include "web_service/online_badge.h"
 
 namespace Api = WebService::OnlineApi;
 using nlohmann::json;
@@ -14,8 +15,29 @@ void Require(bool condition, const char* message) {
     }
 }
 
+void TestProfileBadges() {
+    using Api::Detail::ParseBadge;
+
+    Require(ParseBadge(json{{"verified", true}}) == "blue",
+            "A manually verified player should have a blue badge");
+    Require(ParseBadge(json{{"email_verified", true}}).empty(),
+            "Email confirmation should not grant a profile badge");
+    Require(ParseBadge(json{{"verified", "true"}, {"tags", json::array({7, "player"})}}).empty(),
+            "Malformed badge data should not grant a profile badge");
+    Require(ParseBadge(json{{"tags", {"staff"}}, {"verified", true}}) == "accent",
+            "Staff should retain the accent badge");
+    Require(ParseBadge(json{{"tags", {"staff", "admin"}}, {"verified", true}}) == "silver",
+            "Admins should retain the silver badge");
+    Require(ParseBadge(json{{"tags", {"admin", "owner"}}}) == "gold",
+            "The owner badge should outrank the admin badge");
+    Require(ParseBadge(json{{"tags", {"founder"}}}) == "gold",
+            "Founders should retain the gold badge");
+}
+
 int main() {
     try {
+        TestProfileBadges();
+
         auto response = json::parse(R"({"games":[{
             "titles":["01006A800016E000"],"roomsAvailable":true,
             "lobbies":[

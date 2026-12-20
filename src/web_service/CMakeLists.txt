@@ -14,6 +14,7 @@ add_library(web_service STATIC
     online_api.cpp
     online_api.h
     online_activity.h
+    online_badge.h
     npln_patch_catalog.cpp
     npln_patch_catalog.h
     npln_patch_manifest.cpp

@@ -113,7 +113,7 @@ struct Me {
     std::string bio;
     bool email_verified = false;
     bool verified = false;
-    std::string tick;        // verified badge: "gold", "silver", "accent" or empty
+    std::string tick;        // profile badge: "gold", "silver", "accent", "blue" or empty
     s64 avatar_version = 0;
     std::string created_at;
     bool appear_offline = false;
@@ -142,7 +142,7 @@ struct Friend {
     std::string country;
     std::string bio;
     bool verified = false;
-    std::string tick;        // verified badge: "gold", "silver", "accent" or empty
+    std::string tick;        // profile badge: "gold", "silver", "accent", "blue" or empty
     bool favorite = false;
     s64 avatar_version = 0;
     std::string last_seen;   // RFC3339; empty when unknown or hidden
@@ -192,7 +192,7 @@ struct PlayerCard {
     std::string country;
     std::string bio;
     bool verified = false;
-    std::string tick;        // verified badge: "gold", "silver", "accent" or empty
+    std::string tick;        // profile badge: "gold", "silver", "accent", "blue" or empty
     s64 avatar_version = 0;
     std::string created_at;
     std::string relation; // self | friend | sent | received | blocked | none
