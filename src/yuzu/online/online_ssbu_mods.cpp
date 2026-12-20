@@ -14,6 +14,7 @@
 #include <stdexcept>
 
 #include <fmt/format.h>
+#include <openssl/sha.h>
 
 #include "common/fs/path_util.h"
 #include "common/logging.h"
@@ -38,6 +39,7 @@ constexpr const char* OldOverclockDir = "atmosphere/contents/00FF0000A11CE0FF";
 struct FileRule {
     const char* source;
     const char* destination_dir; // relative to the SD card root
+    const char* expected_sha256 = nullptr;
 };
 
 // Copies every zip entry whose path contains `prefix` to the same relative path on the SD card.
@@ -51,6 +53,7 @@ struct Component {
     const char* repo;
     std::vector<FileRule> files;
     std::vector<TreeRule> trees;
+    const char* release_tag = nullptr;
 };
 
 // Emulator layout of saad-script/ssbu-online-deluxe scripts/create-sdcard-folder. Console-only
@@ -61,18 +64,31 @@ const std::vector<Component>& Components() {
          {{"main.npdm", ExefsDir}, {"subsdk9", ExefsDir}}, {}},
         {"ARCropolis", "raytwo", "arcropolis",
          {{"libarcropolis.nro", PluginsDir}}, {{"ultimate/arcropolis/"}}},
+        // Keep the runtime dependencies on the versions validated with the Pando plugin.
         {"nro-hook", "ultimate-research", "nro-hook-plugin",
-         {{"libnro_hook.nro", PluginsDir}}, {}},
+         {{"libnro_hook.nro", PluginsDir,
+           "ca7aec03aee49fea539dcb92569fea5bc5389f77377ba2a30e4d0b7ebd0255e6"}},
+         {}, "v0.4.0"},
         {"Smashline", "HDR-Development", "smashline",
-         {{"libsmashline_plugin.nro", PluginsDir}}, {}},
+         {{"libsmashline_plugin.nro", PluginsDir,
+           "2ebbdba8eb7e10167a49e89c4a5a3b9a238a0b2db04c466e0e56927aca4c9068"}},
+         {}, "v2.0.1"},
         {"imgui-smash", "Coolsonickirby", "imgui-smash",
-         {{"libimgui_smash.nro", PluginsDir}}, {}},
+         {{"libimgui_smash.nro", PluginsDir,
+           "824c8267182ae4e60b98f8d4a50d43ac7b1e6dd5bb3ca735269d215dd59c90fe"}},
+         {}, "v1.1.0"},
         {"SSBU PIA manager", "project-ultelier", "ssbu-pia-interface",
-         {{"libssbu_pia_manager.nro", PluginsDir}}, {}},
+         {{"libssbu_pia_manager.nro", PluginsDir,
+           "51a98fdbc1a82a199858131298630f468a7d4addab4fa51537cee353553b5d34"}},
+         {}, "v2.0.0"},
         {"ssbusync", "project-ultelier", "smash-ultelier",
-         {{"libssbusync.nro", PluginsDir}}, {}},
-        {"SSBU Online Deluxe", "saad-script", "ssbu-online-deluxe",
-         {{"libssbu_online_deluxe.nro", PluginsDir}}, {}},
+         {{"libssbusync.nro", PluginsDir,
+           "71d06c8d92cec6f9bcccfd3361ffee6e9467c07ce36cb2f86799de6f04d6cd0b"}},
+         {}, "v2.0.0"},
+        {"SSBU Online Deluxe for Pando", "denebblue", "ssbu-online-deluxe",
+         {{"libssbu_online_deluxe.nro", PluginsDir,
+           "006d76cdd17d02f5a8d5ebfe3f3d6edcb92580a5ee459c7f6df813824650ffe9"}},
+         {}, "pando-v2.0.0-pia3-test.1"},
     };
     return components;
 }
@@ -124,12 +140,31 @@ bool WriteFileAtomically(const fs::path& path, const std::vector<u8>& data, std:
     return true;
 }
 
+bool MatchesSha256(const std::vector<u8>& data, const std::string& expected) {
+    constexpr char hex[] = "0123456789abcdef";
+    std::array<unsigned char, SHA256_DIGEST_LENGTH> digest{};
+    if (expected.size() != 2 * digest.size() || !SHA256(data.data(), data.size(), digest.data())) {
+        return false;
+    }
+
+    for (std::size_t i = 0; i < digest.size(); ++i) {
+        if (expected[2 * i] != hex[digest[i] >> 4] ||
+            expected[2 * i + 1] != hex[digest[i] & 0x0f]) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // Downloads one component and fills `files` (SD-relative path -> contents).
 bool FetchComponent(const Component& component, std::map<std::string, std::vector<u8>>& files,
                     std::string& version, std::string& error) {
     std::string api_error;
-    const auto release =
-        WebService::GitHubReleases::GetLatest(component.owner, component.repo, &api_error);
+    const auto release = component.release_tag
+                             ? WebService::GitHubReleases::GetByTag(
+                                   component.owner, component.repo, component.release_tag, &api_error)
+                             : WebService::GitHubReleases::GetLatest(
+                                   component.owner, component.repo, &api_error);
     if (!release) {
         error = api_error;
         return false;
@@ -209,10 +244,14 @@ bool FetchComponent(const Component& component, std::map<std::string, std::vecto
                                 component.files[i].source, release->tag);
             return false;
         }
-        if (files[fmt::format("{}/{}", component.files[i].destination_dir,
-                              component.files[i].source)]
-                .empty()) {
-            error = fmt::format("{} in release {} is empty", component.files[i].source,
+        const auto& rule = component.files[i];
+        const auto& data = files.at(fmt::format("{}/{}", rule.destination_dir, rule.source));
+        if (data.empty()) {
+            error = fmt::format("{} in release {} is empty", rule.source, release->tag);
+            return false;
+        }
+        if (rule.expected_sha256 && !MatchesSha256(data, rule.expected_sha256)) {
+            error = fmt::format("{} in release {} failed its integrity check", rule.source,
                                 release->tag);
             return false;
         }

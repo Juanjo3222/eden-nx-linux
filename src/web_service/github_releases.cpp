@@ -39,16 +39,14 @@ void SetError(std::string* error, std::string message) {
     }
 }
 
-} // namespace
-
-std::optional<Release> GetLatest(const std::string& owner, const std::string& repo,
-                                 std::string* error) {
+std::optional<Release> GetRelease(const std::string& owner, const std::string& repo,
+                                  const std::string& release_path, std::string* error) {
     httplib::Client api{"https://api.github.com"};
     api.set_connection_timeout(15);
     api.set_read_timeout(15);
     api.set_follow_location(true);
 
-    const std::string path = "/repos/" + owner + "/" + repo + "/releases/latest";
+    const std::string path = "/repos/" + owner + "/" + repo + "/releases/" + release_path;
     const auto result = api.Get(path, httplib::Headers{{"User-Agent", BrowserUserAgent},
                                                        {"Accept", "application/vnd.github+json"}});
     if (!result) {
@@ -99,6 +97,24 @@ std::optional<Release> GetLatest(const std::string& owner, const std::string& re
         SetError(error, std::string{"invalid GitHub response: "} + e.what());
         return std::nullopt;
     }
+}
+
+} // namespace
+
+std::optional<Release> GetLatest(const std::string& owner, const std::string& repo,
+                                 std::string* error) {
+    return GetRelease(owner, repo, "latest", error);
+}
+
+std::optional<Release> GetByTag(const std::string& owner, const std::string& repo,
+                                const std::string& tag, std::string* error) {
+    if (tag.empty() ||
+        tag.find_first_not_of("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_.") !=
+            std::string::npos) {
+        SetError(error, "invalid release tag");
+        return std::nullopt;
+    }
+    return GetRelease(owner, repo, "tags/" + tag, error);
 }
 
 bool Download(const Asset& asset, std::vector<u8>& out, std::string* error,

@@ -32,6 +32,10 @@ struct Release {
 std::optional<Release> GetLatest(const std::string& owner, const std::string& repo,
                                  std::string* error);
 
+// GET /repos/{owner}/{repo}/releases/tags/{tag}, including published prereleases.
+std::optional<Release> GetByTag(const std::string& owner, const std::string& repo,
+                                const std::string& tag, std::string* error);
+
 // Progress callback: (bytes received, total bytes). Returning false cancels the download.
 using ProgressCallback = std::function<bool(std::size_t, std::size_t)>;
 
