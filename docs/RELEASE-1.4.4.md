@@ -1,5 +1,7 @@
 # 1.4.4 source consolidation
 
+The candidate also merges the other agent's `release/1.4.4-splatoon` branch through `45dc5b68e`, retaining its unified app-field/event tests. Main, the NPLN candidate and the Splatoon release branch must point to this same consolidated source before another build.
+
 The candidate combines the complete histories of the released 1.4.1, 1.4.2 and 1.4.3 tags with the Pando NPLN work. The 1.4.3 branch had started from 1.4.0 and omitted the BCAT and friend presence commits shipped on the other release line.
 
 Included in this candidate:

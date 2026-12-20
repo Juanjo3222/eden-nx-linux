@@ -10,7 +10,7 @@
 using nlohmann::json;
 using WebService::OnlineApi::Detail::ParsePresenceAppField;
 
-int main() {
+void TestPresenceAppField() {
     const auto require = [](bool passed, const char* description) {
         if (!passed) {
             std::cerr << description << '\n';

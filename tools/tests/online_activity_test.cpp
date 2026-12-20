@@ -15,8 +15,6 @@ void Require(bool condition, const char* message) {
     }
 }
 
-void TestPresenceEventParser();
-
 void TestProfileBadges() {
     using Api::Detail::ParseBadge;
 
@@ -36,10 +34,14 @@ void TestProfileBadges() {
             "Founders should retain the gold badge");
 }
 
+void TestPresenceAppField();
+void TestPresenceEventParser();
+
 int main() {
     try {
-        TestProfileBadges();
         TestPresenceEventParser();
+        TestPresenceAppField();
+        TestProfileBadges();
 
         auto response = json::parse(R"({"games":[{
             "titles":["01006A800016E000"],"roomsAvailable":true,
