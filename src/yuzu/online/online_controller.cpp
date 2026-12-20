@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -43,6 +44,18 @@
 #include "web_service/npln_patch_catalog.h"
 #endif
 
+#ifdef ENABLE_WEB_SERVICE
+struct OnlineController::PresenceWatch {
+    explicit PresenceWatch(u64 session) : generation(session) {}
+
+    const u64 generation;
+    std::atomic_bool cancelled = false;
+    std::atomic_bool refresh = false;
+    std::atomic_bool finished = false;
+    WebService::OnlineApi::PresenceWatchResult result{};
+};
+#endif
+
 OnlineController::OnlineController(Core::System& system_, QObject* parent)
     : QObject(parent), system(system_), game_invites(new OnlineGameInvites(system_, this)) {
 #ifdef ENABLE_WEB_SERVICE
@@ -54,6 +67,13 @@ OnlineController::OnlineController(Core::System& system_, QObject* parent)
     friend_poll_timer.setInterval(30000);
     connect(&friend_poll_timer, &QTimer::timeout, this, &OnlineController::PollFriends);
     friend_poll_timer.start();
+#ifdef ENABLE_WEB_SERVICE
+    // The stream only invalidates the cache. The Qt thread serializes snapshot
+    // requests and notifies the guest; the 30-second poll remains the fallback.
+    friend_stream_timer.setInterval(250);
+    connect(&friend_stream_timer, &QTimer::timeout, this, &OnlineController::TickFriends);
+    friend_stream_timer.start();
+#endif
 
     // The account is re-read every minute so a name or picture changed on the website shows up
     // here (and in the profile the games read) without signing in again.
@@ -75,7 +95,11 @@ OnlineController::OnlineController(Core::System& system_, QObject* parent)
     PollFriends();
 }
 
-OnlineController::~OnlineController() = default;
+OnlineController::~OnlineController() {
+    if (presence_watch) {
+        presence_watch->cancelled.store(true);
+    }
+}
 
 bool OnlineController::IsLinked() const {
     return Common::OnlineAccount::IsLinked();
@@ -243,6 +267,13 @@ void OnlineController::SignIn(bool create_account, bool open_browser) {
 }
 
 void OnlineController::ResetState() {
+    if (presence_watch) {
+        presence_watch->cancelled.store(true);
+    }
+    next_presence_watch = {};
+    next_friend_poll = {};
+    last_friend_snapshot = {};
+    friend_poll_requested = false;
     Common::OnlineFriends::Set({});
     last_known_status.clear();
     offline_streak.clear();
@@ -465,14 +496,91 @@ void OnlineController::NotifyFriendRequestSent(const QString& friend_code) {
     emit FriendRequestSent(friend_code);
 }
 
+void OnlineController::TickFriends() {
+#ifdef ENABLE_WEB_SERVICE
+    using Clock = std::chrono::steady_clock;
+    const auto now = Clock::now();
+    const auto generation = Common::OnlineAccount::GetGeneration();
+    const bool linked = Common::OnlineAccount::IsLinked();
+    if (!linked) {
+        HandleSessionLost();
+    }
+    if (presence_watch) {
+        const bool current = linked && presence_watch->generation == generation &&
+                             !presence_watch->cancelled.load();
+        if (!current) {
+            presence_watch->cancelled.store(true);
+        } else if (presence_watch->refresh.exchange(false)) {
+            friend_poll_requested = true;
+        }
+        if (presence_watch->finished.load()) {
+            if (current) {
+                const auto& result = presence_watch->result;
+                presence_watch_failures =
+                    result.healthy ? 0 : std::min(presence_watch_failures + 1, 6);
+                const auto backoff = std::chrono::seconds{1 << presence_watch_failures};
+                const auto jitter = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    now.time_since_epoch()) % std::chrono::milliseconds{751};
+                next_presence_watch = now + std::max(result.minimum_retry, backoff) + jitter;
+            } else {
+                presence_watch_failures = 0;
+                next_presence_watch = {};
+            }
+            presence_watch.reset();
+        }
+    }
+
+    if (linked && !presence_watch && now >= next_presence_watch) {
+        presence_watch = std::make_shared<PresenceWatch>(generation);
+        std::thread{[watch = presence_watch] {
+            watch->result = WebService::OnlineApi::WatchPresenceEvents(
+                watch->generation, watch->cancelled, watch->refresh);
+            watch->finished.store(true);
+        }}.detach();
+    }
+    if (linked && friend_poll_requested && !friend_poll_in_flight && now >= next_friend_poll) {
+        PollFriends();
+    }
+
+    // Failed transport does not erase the friends list, but do not expose an
+    // expired room announcement to the guest or UI as if it were current.
+    if (last_friend_snapshot != Clock::time_point{} &&
+        now - last_friend_snapshot >= std::chrono::seconds{90}) {
+        last_friend_snapshot = {};
+        auto cache = Common::OnlineFriends::Get();
+        bool had_room = false;
+        for (auto& entry : cache) {
+            had_room |= !entry.app_field.empty();
+            entry.app_field.clear();
+        }
+        for (auto& entry : friends.friends) {
+            entry.app_field.clear();
+        }
+        if (had_room) {
+            Common::OnlineFriends::Set(std::move(cache));
+            Service::Friend::NotifyFriendsListUpdated();
+            emit FriendsUpdated();
+        }
+    }
+#endif
+}
+
 void OnlineController::PollFriends() {
 #ifdef ENABLE_WEB_SERVICE
     if (!Common::OnlineAccount::IsLinked()) {
         return;
     }
 
+    const auto now = std::chrono::steady_clock::now();
+    if (friend_poll_in_flight || now < next_friend_poll) {
+        friend_poll_requested = true;
+        return;
+    }
+    friend_poll_requested = false;
+    friend_poll_in_flight = true;
+    next_friend_poll = now + std::chrono::seconds{1};
     const u64 generation = Common::OnlineAccount::GetGeneration();
-    std::thread{[generation, self = QPointer<OnlineController>(this)] {
+    std::thread{[generation, now, self = QPointer<OnlineController>(this)] {
         auto fetched = WebService::OnlineApi::GetFriends();
         if (!self) {
             return;
@@ -480,17 +588,14 @@ void OnlineController::PollFriends() {
 
         QMetaObject::invokeMethod(
             self.data(),
-            [self, generation, list = std::move(fetched)] {
+            [self, generation, now, list = std::move(fetched)] {
                 if (!self) {
                     return;
                 }
                 OnlineController& c = *self;
-                if (!list.ok) {
-                    c.HandleSessionLost(); // no-op unless the server rejected the session
-                    return;
-                }
-                if (generation != Common::OnlineAccount::GetGeneration()) {
-                    return;
+                c.friend_poll_in_flight = false;
+                if (generation != Common::OnlineAccount::GetGeneration() || !list.ok) {
+                    return; // TickFriends handles expiration only for the current account.
                 }
                 std::vector<Common::OnlineFriends::Entry> cache;
                 cache.reserve(list.friends.size());
@@ -502,6 +607,7 @@ void OnlineController::PollFriends() {
                                      std::vector<u8>(decoded_image.begin(), decoded_image.end()),
                                      0, false, std::strtoull(entry.app_id.c_str(), nullptr, 16)});
                 }
+                c.last_friend_snapshot = now;
                 Common::OnlineFriends::Set(std::move(cache));
                 // The guest's INotificationService only signals once at construction; tell any
                 // Friends viewer already on screen that real data showed up.

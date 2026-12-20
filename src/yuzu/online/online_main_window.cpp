@@ -85,35 +85,12 @@
 namespace {
 
 using namespace Online::BcatTitles;
-constexpr u64 kSplatoon2Eu = Splatoon2Eu;
-constexpr u64 kSplatoon2Us = Splatoon2Us;
-constexpr u64 kSplatoon2Jp = Splatoon2Jp;
 constexpr u64 kSplatoon3 = Splatoon3;
 static_assert(kSplatoon3 == Online::Splatoon3Bcat::TitleId);
-constexpr u64 kPokemonViolet = PokemonViolet;
-constexpr u64 kPokemonScarlet = PokemonScarlet;
-
-// The Online server serves no schedule seeds or delivery packages yet: skip every download and
-// prompt quietly.
-constexpr bool BcatSeedsAvailable() {
-#ifdef ENABLE_WEB_SERVICE
-    return WebService::OnlineApi::Features::BcatSeeds;
-#else
-    return false;
-#endif
-}
-
-bool IsOnlinePackageBcatTitle(u64 title_id) {
-    return IsPackage(title_id);
-}
 
 std::filesystem::path BcatDir(const std::string& title_id_hex) {
     return Common::FS::GetEdenPath(Common::FS::EdenPath::NANDDir) /
            fmt::format("system/save/bcat/{}", title_id_hex);
-}
-
-std::filesystem::path ByamlSkipPath() {
-    return Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) / "online_byaml_skip.txt";
 }
 
 [[maybe_unused]] std::filesystem::path OnlineByamlHashPath(const std::string& title_id_hex) {
@@ -125,16 +102,6 @@ std::filesystem::path ByamlSkipPath() {
     std::string value;
     std::getline(file, value);
     return value;
-}
-
-[[maybe_unused]] void OnlineByamlWriteHash(const std::string& title_id_hex, const std::string& value) {
-    if (value.empty()) {
-        return;
-    }
-    std::ofstream file{OnlineByamlHashPath(title_id_hex)};
-    if (file) {
-        file << value;
-    }
 }
 
 // Visits every game of the game list, whether it is shown as a tree (games under folders) or
@@ -197,15 +164,6 @@ void MainWindow::OnlineInitialize() {
     online_updater = new OnlineUpdater(this);
     connect(online_updater, &OnlineUpdater::QuitForUpdate, this, [this] { close(); });
     online_updater->CheckInBackground();
-
-    // Splatoon 2's schedule: the content provider isn't populated yet at this point of boot, so
-    // just attempt the 3 known title IDs; a decline ("Don't ask again") makes this a no-op.
-    // The download itself compares hashes, so an up-to-date copy costs one cheap request.
-    for (const u64 title_id : {kSplatoon2Eu, kSplatoon2Us, kSplatoon2Jp}) {
-        if (BcatSeedsAvailable() && !OnlineByamlSkipped(title_id)) {
-            SilentlyDownloadOnlineByaml(title_id);
-        }
-    }
 
     OnlineCheckFirewall();
 
@@ -596,21 +554,6 @@ void MainWindow::OnlineConnectMenu() {
     });
     online_presence_timer.start();
 
-    // BCAT: once the game list knows what is installed, fetch missing schedules/packages.
-    connect(game_list, &GameList::PopulatingCompleted, this, [this] {
-        if (online_bcat_autodownload_done || !BcatSeedsAvailable()) {
-            return;
-        }
-        online_bcat_autodownload_done = true;
-        ForEachGame(game_list->GetModel(), [this](QStandardItem* game) {
-            const u64 title_id = game->data(GameListItemPath::ProgramIdRole).toULongLong();
-            if (title_id != 0 && OnlineByamlRequired(title_id) &&
-                !OnlineByamlInstalled(title_id) && !OnlineByamlSkipped(title_id)) {
-                LOG_INFO(Frontend, "Online BCAT: auto-downloading for {:016X}", title_id);
-                SilentlyDownloadOnlineByaml(title_id);
-            }
-        });
-    });
     connect(game_list, &GameList::DownloadOnlineScheduleRequested, this,
             &MainWindow::OnlineByamlDownloadFromMenu);
     connect(game_list, &GameList::InstallSsbuModsRequested, this,
@@ -877,7 +820,8 @@ void MainWindow::OnlineOnEmulationStopped() {
     play_time_manager->Stop();
     Online::OnlineTuning::SetActive(false);
     SyncOnlineHistory();
-    Common::OnlineFriends::SetLocalStatus(Common::OnlineFriends::PresenceOnline);
+    // A later game must not publish the room announcement of a stopped title.
+    Common::OnlineFriends::SetLocalPresence(Common::OnlineFriends::PresenceOnline, {});
 
 #ifdef ENABLE_WEB_SERVICE
     WebService::NplnPatchCatalog::EndGame();
@@ -962,125 +906,71 @@ void MainWindow::SyncOnlineHistory() {
 // ---------------------------------------------------------------------------------------------
 // BCAT (online schedules / delivery packages)
 
-bool MainWindow::OnlineByamlRequired(u64 title_id) const {
-    return IsBcatTitle(title_id);
-}
-
 bool MainWindow::OnlineByamlInstalled(u64 title_id) const {
     const auto bcat_dir = BcatDir(fmt::format("{:016X}", title_id));
     if (title_id == kSplatoon3) {
         return Online::Splatoon3Bcat::IsInstalled(bcat_dir);
     }
-    if (IsOnlinePackageBcatTitle(title_id)) {
-        std::error_code ec;
-        for (auto it = std::filesystem::recursive_directory_iterator(bcat_dir, ec);
-             !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
-            if (it->is_regular_file(ec) && it->path().filename() != ".online_bcat_hash") {
-                return true;
-            }
-        }
-        return false;
+    std::error_code ec;
+    if (IsSplatoon2(title_id)) {
+        return std::filesystem::is_regular_file(bcat_dir / "vsdata/VSSetting_0.byaml", ec);
     }
-    return std::filesystem::exists(bcat_dir / "vsdata/VSSetting_0.byaml");
-}
-
-bool MainWindow::OnlineByamlSkipped(u64 title_id) const {
-    std::ifstream file{ByamlSkipPath()};
-    if (!file) {
-        return false;
-    }
-    const auto needle = fmt::format("{:016X}", title_id);
-    std::string line;
-    while (std::getline(file, line)) {
-        if (line == needle) {
+    for (auto it = std::filesystem::recursive_directory_iterator(bcat_dir, ec);
+         !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+        if (it->is_regular_file(ec) &&
+            it->path().filename() != std::filesystem::path{Online::PackageBcat::HashFileName}) {
             return true;
         }
     }
     return false;
 }
 
-void MainWindow::OnlineByamlMarkSkipped(u64 title_id) const {
-    std::ofstream file{ByamlSkipPath(), std::ios::app};
-    if (file) {
-        file << fmt::format("{:016X}", title_id) << "\n";
-    }
-}
-
-// Runs on worker threads: touches only the filesystem and the network, never the UI.
-bool MainWindow::OnlineByamlDownload(u64 title_id) {
+// Runs on a worker before boot or while the game is closed.
+MainWindow::BcatRefreshResult MainWindow::OnlineByamlDownload(u64 title_id) {
 #ifdef ENABLE_WEB_SERVICE
-    const auto title_id_hex = fmt::format("{:016X}", title_id);
-
-    // Only this title ID's server-side Splatoon 2 content is kept current; fetch it for all.
-    constexpr u64 kCanonicalByamlTitleId = kSplatoon2Eu;
-    const bool package = IsOnlinePackageBcatTitle(title_id);
-    const auto fetch_title_id_hex = fmt::format(
-        "{:016X}", (package || title_id == kSplatoon3) ? title_id : kCanonicalByamlTitleId);
-    const auto dest_path = BcatDir(title_id_hex);
-    if (package) {
-        // Put back a cache left aside by an interrupted swap, even if the server is unreachable.
-        Online::PackageBcat::RecoverInterrupted(dest_path);
+    if (title_id == 0) {
+        return BcatRefreshResult::NotPublished;
     }
 
-    // Always fetch the full seed and compare its hash locally (the server's 304 handling isn't
-    // reliable enough to be the only freshness signal).
-    auto zip_bytes = WebService::OnlineApi::DownloadBcatSeed(fetch_title_id_hex);
-    if (zip_bytes.empty() && title_id == kPokemonScarlet) {
-        // The current event is shared by both games but served under Violet's title ID.
-        zip_bytes =
-            WebService::OnlineApi::DownloadBcatSeed(fmt::format("{:016X}", kPokemonViolet));
+    using WebService::OnlineApi::BcatSeedStatus;
+    const auto title = fmt::format("{:016X}", title_id);
+    const auto cache = BcatDir(title);
+    Online::PackageBcat::RecoverInterrupted(cache);
+    auto active_hash = OnlineByamlReadHash(title);
+    if (!active_hash.empty() && !OnlineByamlInstalled(title_id)) {
+        active_hash.clear();
     }
-    if (zip_bytes.empty()) {
-        return false;
+    const auto seed = WebService::OnlineApi::DownloadBcatSeed(title_id, active_hash);
+    if (!seed) {
+        return BcatRefreshResult::Failed;
+    }
+    if (seed->status == BcatSeedStatus::NotPublished) {
+        return BcatRefreshResult::NotPublished;
+    }
+    if (seed->status == BcatSeedStatus::Current) {
+        return BcatRefreshResult::Current;
     }
 
-    if (title_id == kSplatoon3) {
-        try {
-            const bool changed = Online::Splatoon3Bcat::Install(zip_bytes, dest_path);
-            LOG_INFO(Frontend, "Online BCAT: Splatoon 3 package {}",
-                     changed ? "installed" : "already current");
-            return true;
-        } catch (const std::exception& ex) {
-            LOG_ERROR(Frontend, "Online BCAT: Splatoon 3 update failed; keeping cache: {}",
-                      ex.what());
-            return false;
+    try {
+        if (title_id == kSplatoon3) {
+            // Keep the region and file validation used for Splatoon 3's delivery format.
+            if (!Online::Splatoon3Bcat::Install(seed->bytes, cache)) {
+                return BcatRefreshResult::Current;
+            }
+        } else {
+            const std::string_view required_file =
+                IsSplatoon2(title_id) ? "vsdata/VSSetting_0.byaml" : "";
+            Online::PackageBcat::Install(seed->bytes, cache, seed->sha256, required_file);
         }
+        LOG_INFO(Frontend, "Online BCAT: installed for {}", title);
+        return BcatRefreshResult::Installed;
+    } catch (const std::exception& error) {
+        LOG_ERROR(Frontend, "Online BCAT: kept the previous cache for {}: {}", title, error.what());
+        return BcatRefreshResult::Failed;
     }
-
-    const auto server_hash = WebService::OnlineApi::HashBcatSeedHex(zip_bytes);
-    if (server_hash == OnlineByamlReadHash(title_id_hex) && OnlineByamlInstalled(title_id)) {
-        return true; // already current
-    }
-
-    if (package) {
-        // The package is the title's whole delivery cache, validated in memory then swapped in
-        // place of the previous folder; a failure keeps the previous cache.
-        try {
-            Online::PackageBcat::Install(zip_bytes, dest_path, server_hash);
-            LOG_INFO(Frontend, "Online BCAT: package for {} installed ({})", title_id_hex,
-                     server_hash);
-            return true;
-        } catch (const std::exception& ex) {
-            LOG_ERROR(Frontend, "Online BCAT: package for {} rejected; keeping cache: {}",
-                      title_id_hex, ex.what());
-            return false;
-        }
-    }
-
-    // Splatoon 2 schedule seed (vsdata/coopdata/fesdata): replace the folder wholesale so files
-    // the server no longer serves don't linger. ExtractToDirectory rejects unsafe paths.
-    std::error_code ec;
-    std::filesystem::remove_all(dest_path, ec);
-    const bool ok = Online::Zip::ExtractToDirectory(zip_bytes, dest_path);
-    if (ok) {
-        OnlineByamlWriteHash(title_id_hex, server_hash);
-    } else {
-        LOG_ERROR(Frontend, "Online BCAT: could not extract the schedule for {}", title_id_hex);
-    }
-    return ok;
 #else
     (void)title_id;
-    return false;
+    return BcatRefreshResult::NotPublished;
 #endif
 }
 
@@ -1098,12 +988,21 @@ void MainWindow::RunOnlineByamlDownloadWithProgress(u64 title_id) {
     }
     progress.close();
 
-    if (future.result()) {
+    switch (future.result()) {
+    case BcatRefreshResult::NotPublished:
+        QMessageBox::information(this, tr("Online"),
+                                 tr("No online data is published for this game."));
+        break;
+    case BcatRefreshResult::Current:
+        QMessageBox::information(this, tr("Online"), tr("Online data is already up to date."));
+        break;
+    case BcatRefreshResult::Installed:
         QMessageBox::information(this, tr("Online"), tr("Online data installed."));
-    } else {
+        break;
+    case BcatRefreshResult::Failed:
         QMessageBox::warning(this, tr("Online"),
-                             tr("Failed to download the online data. You can try again later "
-                                "via right-click on the game."));
+                             tr("Could not update the online data. Your previous data was kept."));
+        break;
     }
 #else
     (void)title_id;
@@ -1111,9 +1010,12 @@ void MainWindow::RunOnlineByamlDownloadWithProgress(u64 title_id) {
 }
 
 void MainWindow::OnlineByamlDownloadFromMenu(u64 title_id) {
-    if (title_id == kSplatoon3 && QtCommon::system->IsPoweredOn()) {
+    if (title_id == 0) {
+        return;
+    }
+    if (QtCommon::system->IsPoweredOn()) {
         QMessageBox::information(this, tr("Online Data"),
-                                 tr("Close the running game before updating Splatoon 3 BCAT."));
+                                 tr("Close the running game before updating its online data."));
         return;
     }
     RunOnlineByamlDownloadWithProgress(title_id);
@@ -1277,75 +1179,19 @@ void MainWindow::OnlineInstallSsbuMods(u64 title_id) {
 #endif
 }
 
-void MainWindow::SilentlyDownloadOnlineByaml(u64 title_id) {
-#ifdef ENABLE_WEB_SERVICE
-    if (!BcatSeedsAvailable()) {
-        return;
-    }
-    // Splatoon 3 is refreshed synchronously before boot; a detached install could otherwise
-    // replace its cache after the game has already opened it.
-    if (title_id == kSplatoon3) {
-        return;
-    }
-    std::thread{[this, title_id] {
-        if (OnlineByamlDownload(title_id)) {
-            LOG_INFO(Frontend, "Online BCAT: auto-download succeeded for {:016X}", title_id);
-        } else {
-            LOG_ERROR(Frontend, "Online BCAT: auto-download failed for {:016X}", title_id);
-        }
-    }}.detach();
-#else
-    (void)title_id;
-#endif
-}
-
 void MainWindow::OfferOnlineByamlDownload(u64 title_id) {
 #ifdef ENABLE_WEB_SERVICE
-    if (!BcatSeedsAvailable()) {
-        return;
-    }
-    if (title_id == kSplatoon3 && QtCommon::system->IsPoweredOn()) {
-        LOG_WARNING(Frontend,
-                    "Online BCAT: close the running game to refresh Splatoon 3 safely");
-        return;
-    }
-    // Packages and Splatoon 3 are refreshed every boot, before the game can open the files.
-    if (IsOnlinePackageBcatTitle(title_id) || title_id == kSplatoon3) {
-        auto future =
-            QtConcurrent::run([this, title_id] { return OnlineByamlDownload(title_id); });
-        while (!future.isFinished()) {
-            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        return;
-    }
-    if (!OnlineByamlRequired(title_id) || OnlineByamlInstalled(title_id) ||
-        OnlineByamlSkipped(title_id)) {
+    if (!Settings::values.enable_online.GetValue() || title_id == 0 ||
+        QtCommon::system->IsPoweredOn()) {
         return;
     }
 
-    QMessageBox ask(this);
-    ask.setWindowTitle(tr("Online"));
-    ask.setText(tr("This game needs its online schedule."));
-    ask.setInformativeText(
-        tr("This file (stage/mode/festival schedules) is required to play online and is NOT "
-           "included with the emulator. It can be downloaded from the Online servers and "
-           "installed automatically.\n\nWithout it, the game stays stuck \"offline\". "
-           "(Re-downloadable later via right-click on the game.)"));
-    QPushButton* yes_button = ask.addButton(tr("Yes, download"), QMessageBox::AcceptRole);
-    ask.addButton(tr("No"), QMessageBox::RejectRole);
-    QPushButton* skip_button = ask.addButton(tr("Don't ask again"), QMessageBox::DestructiveRole);
-    ask.setDefaultButton(yes_button);
-    ask.exec();
-
-    if (ask.clickedButton() == skip_button) {
-        OnlineByamlMarkSkipped(title_id);
-        return;
+    // A missing package is normal. Check before the game opens its cache, without prompting.
+    auto future = QtConcurrent::run([this, title_id] { return OnlineByamlDownload(title_id); });
+    while (!future.isFinished()) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    if (ask.clickedButton() != yes_button) {
-        return;
-    }
-    RunOnlineByamlDownloadWithProgress(title_id);
 #else
     (void)title_id;
 #endif

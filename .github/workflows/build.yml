@@ -88,9 +88,11 @@ jobs:
       - name: Test Online activity parsing
         shell: pwsh
         run: |
-          cmake --build build --target online_activity_tests
+          cmake --build build --target online_activity_tests online_app_field_tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./build/tests/online_activity_tests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./build/tests/online_app_field_tests.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Test NPLN catalog discovery and caching

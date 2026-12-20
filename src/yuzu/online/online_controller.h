@@ -3,7 +3,9 @@
 
 #pragma once
 
+#include <chrono>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <QObject>
@@ -102,12 +104,22 @@ private:
     void LoadOwnAvatar(u64 pid, s64 avatar_version);
     void WriteProfileAvatar(const Common::UUID& uuid, const QByteArray& image);
     void PollFriends();
+    void TickFriends();
+    struct PresenceWatch;
+    std::shared_ptr<PresenceWatch> presence_watch;
+    std::chrono::steady_clock::time_point next_presence_watch{};
+    std::chrono::steady_clock::time_point next_friend_poll{};
+    std::chrono::steady_clock::time_point last_friend_snapshot{};
+    int presence_watch_failures = 0;
+    bool friend_poll_requested = false;
+    bool friend_poll_in_flight = false;
     // The server rejected the stored session (401): the API already forgot the token.
     void HandleSessionLost();
     void ResetState();
 
     Core::System& system;
     QTimer friend_poll_timer;
+    QTimer friend_stream_timer;
     QTimer account_timer;
     std::map<u64, s32> last_known_status;
     std::map<u64, int> offline_streak; // consecutive polls seen offline, not yet confirmed

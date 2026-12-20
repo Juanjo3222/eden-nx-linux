@@ -15,6 +15,8 @@ void Require(bool condition, const char* message) {
     }
 }
 
+void TestPresenceEventParser();
+
 void TestProfileBadges() {
     using Api::Detail::ParseBadge;
 
@@ -37,6 +39,7 @@ void TestProfileBadges() {
 int main() {
     try {
         TestProfileBadges();
+        TestPresenceEventParser();
 
         auto response = json::parse(R"({"games":[{
             "titles":["01006A800016E000"],"roomsAvailable":true,

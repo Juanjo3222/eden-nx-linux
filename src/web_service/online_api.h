@@ -3,11 +3,14 @@
 
 #pragma once
 
+#include <atomic>
+#include <chrono>
 #include <functional>
 #include <map>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #include "common/common_types.h"
@@ -22,7 +25,6 @@ namespace Features {
 inline constexpr bool GameInvitations = false;
 inline constexpr bool Lobbies = false;      // current lobby and recently met players
 inline constexpr bool CloudSaves = false;   // per-title saves and the ACNH island backup
-inline constexpr bool BcatSeeds = false;    // schedule seeds and delivery packages
 inline constexpr bool SharePosts = false;
 inline constexpr bool PlayHistory = false;
 inline constexpr bool Catalogs = false;     // legacy game requirements; Pando NPLN is independent
@@ -173,6 +175,14 @@ struct FriendList {
 // missing or outdated), so the first call after a change may take a little longer.
 FriendList GetFriends();
 
+// One bounded canonical-origin SSE request; events only mark the cache dirty.
+struct PresenceWatchResult {
+    std::chrono::seconds minimum_retry{};
+    bool healthy = false;
+};
+PresenceWatchResult WatchPresenceEvents(u64 generation, const std::atomic_bool& cancelled,
+                                         std::atomic_bool& refresh);
+
 // All return an empty string on success, else a message fit to show the user.
 std::string AddFriendByCode(const std::string& friend_code);
 std::string AddFriendByUsername(const std::string& username);
@@ -269,11 +279,16 @@ std::string ReportPlayer(u64 pid, const std::string& reason, const std::string& 
 void PushPresence(s32 status, const std::string& app_field, const std::string& title_id,
                   const std::string& game);
 
-// Not offered by the server yet (Features::BcatSeeds): empty at once.
-std::vector<u8> DownloadBcatSeed(const std::string& title_id_hex);
+enum class BcatSeedStatus { NotPublished, Current, Downloaded };
 
-// Lowercase hex SHA-256 of the given bytes.
-std::string HashBcatSeedHex(const std::vector<u8>& data);
+struct BcatSeed {
+    BcatSeedStatus status;
+    std::vector<u8> bytes;
+    std::string sha256;
+};
+
+// A missing result means a request failed, not that the title has no published package.
+std::optional<BcatSeed> DownloadBcatSeed(u64 title_id, std::string_view installed_hash);
 
 // Public. Maps lowercase-hex title id -> players currently in that game.
 std::map<std::string, int> GetOnlineCounts();

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -36,7 +37,9 @@
 #include "common/string_util.h"
 #include "web_service/online_api.h"
 #include "web_service/online_activity.h"
+#include "web_service/online_app_field.h"
 #include "web_service/online_badge.h"
+#include "web_service/presence_event_parser.h"
 
 #if __has_include("web_service/online_secrets.h")
 #include "web_service/online_secrets.h"
@@ -893,6 +896,80 @@ void PushProfileName(const std::string& name) {
     (void)name;
 }
 
+PresenceWatchResult WatchPresenceEvents(u64 generation, const std::atomic_bool& cancelled,
+                                         std::atomic_bool& refresh) {
+    using namespace std::chrono_literals;
+    constexpr auto failure_delay = 10s;
+    constexpr auto disabled_delay = 5min;
+    constexpr auto healthy_delay = 2s;
+    // Unlike other development API calls, SSE never forwards the account token
+    // to an overridden host, including loopback.
+    if (BaseUrl() != CanonicalUrl) {
+        return {disabled_delay, false};
+    }
+
+    const auto current = [&] {
+        return !cancelled.load() && generation == Common::OnlineAccount::GetGeneration();
+    };
+    const auto token = Common::OnlineAccount::GetToken();
+    if (token.empty() || !current()) {
+        return {disabled_delay, false};
+    }
+
+    httplib::Client client{CanonicalUrl};
+    Configure(client, ShortTimeoutSeconds);
+    client.set_read_timeout(32s);
+    client.set_max_timeout(36s);
+    auto headers = BaseHeaders();
+    headers.erase("Accept");
+    headers.emplace("Accept", "text/event-stream");
+    headers.emplace("Authorization", "Bearer " + token);
+    Detail::PresenceEventParser parser;
+    auto retry = failure_delay;
+    bool healthy = false;
+
+    const auto response_handler = [&](const httplib::Response& response) {
+        if (response.status == 429) {
+            const auto value = response.get_header_value("Retry-After");
+            int seconds = 0;
+            const auto end = value.data() + value.size();
+            const auto [parsed, error] = std::from_chars(value.data(), end, seconds);
+            if (error == std::errc{} && parsed == end && seconds > 0) {
+                retry = std::chrono::seconds{std::clamp(seconds, 1, 300)};
+            } else {
+                retry = 30s;
+            }
+            return false;
+        }
+        if (response.status != 200) {
+            return false;
+        }
+        const auto type = response.get_header_value("Content-Type");
+        const auto media_type = std::string_view{type}.substr(0, type.find(';'));
+        if (media_type != "text/event-stream" || !current()) {
+            return false;
+        }
+        retry = healthy_delay;
+        healthy = true;
+        // A refresh on reconnect also catches changes made in the gap.
+        refresh.store(true);
+        return true;
+    };
+    const auto receiver = [&](const char* bytes, std::size_t len) {
+        if (!current()) {
+            return false;
+        }
+        if (!parser.Feed(std::string_view{bytes, len}, [&] { refresh.store(true); })) {
+            retry = failure_delay;
+            healthy = false;
+            return false;
+        }
+        return true;
+    };
+    static_cast<void>(client.Get("/api/presence/events", headers, response_handler, receiver));
+    return {retry, healthy};
+}
+
 // ---- Friends ----------------------------------------------------------------------------------
 
 namespace {
@@ -919,10 +996,34 @@ Friend ParseFriend(const nlohmann::json& json) {
             out.since = JsonValue<std::string>(*presence, "since", {});
             out.where = JsonValue<std::string>(*presence, "where", {});
             out.device = JsonValue<std::string>(*presence, "app", {});
+            if (!out.app_id.empty()) {
+                out.app_field = Detail::ParsePresenceAppField(*presence);
+            }
             out.presence_status = out.app_id.empty() ? 1 : 2;
         }
     }
     return out;
+}
+
+void LogFriendPresencePoll(std::size_t announced, std::size_t decoded) {
+    using Clock = std::chrono::steady_clock;
+    using Counts = std::array<std::size_t, 2>;
+    static std::mutex mutex;
+    static std::optional<Counts> last_counts;
+    static Clock::time_point last_log;
+    constexpr auto cooldown = std::chrono::seconds{30};
+
+    const Counts counts{announced, decoded};
+    std::lock_guard lock{mutex};
+    const auto now = Clock::now();
+    if (last_counts && (*last_counts == counts || now - last_log < cooldown)) {
+        return;
+    }
+
+    last_counts = counts;
+    last_log = now;
+    LOG_INFO(WebService, "[Online] Friend presence poll: announced={} decoded={}", announced,
+             decoded);
 }
 
 void FillAvatars(std::vector<Friend>& people) {
@@ -962,24 +1063,46 @@ FriendList GetFriends() {
 
     try {
         const auto json = nlohmann::json::parse(result->body);
-        const auto read = [&json](const char* key, std::vector<Friend>& into) {
+        if (!json.is_object() || json.find("friends") == json.end() ||
+            !json["friends"].is_array()) {
+            out.error = "The server returned an unexpected friends list.";
+            return out;
+        }
+        std::size_t announced = 0;
+        std::size_t decoded = 0;
+        const auto read = [&](const char* key, std::vector<Friend>& into, bool measure = false) {
             const auto it = json.find(key);
             if (it == json.end() || !it->is_array()) {
                 return;
             }
             for (const auto& entry : *it) {
                 if (entry.is_object()) {
-                    into.push_back(ParseFriend(entry));
+                    auto parsed = ParseFriend(entry);
+                    if (measure) {
+                        const auto presence = entry.find("presence");
+                        if (presence != entry.end() && presence->is_object() &&
+                            JsonValue<std::string>(*presence, "status", {}) == "online") {
+                            const auto field = presence->find("app_field");
+                            if (field != presence->end() && !field->is_null()) {
+                                ++announced;
+                            }
+                        }
+                        if (!parsed.app_field.empty()) {
+                            ++decoded;
+                        }
+                    }
+                    into.push_back(std::move(parsed));
                 }
             }
         };
-        read("friends", out.friends);
+        read("friends", out.friends, true);
         read("requests", out.requests);
         read("sent", out.sent);
+        LogFriendPresencePoll(announced, decoded);
         out.ok = true;
-    } catch (const nlohmann::json::exception& e) {
+    } catch (const nlohmann::json::exception&) {
         out.error = "The server returned an unexpected friends list.";
-        LOG_WARNING(WebService, "GetFriends: {}", e.what());
+        LOG_WARNING(WebService, "GetFriends: unexpected friends response");
         return out;
     }
 
@@ -1356,14 +1479,100 @@ std::vector<LobbyPlayer> GetRecentPlayers() {
     return {};
 }
 
-std::vector<u8> DownloadBcatSeed(const std::string&) {
-    return {};
+namespace {
+
+constexpr std::size_t MaxBcatManifestSize = 4096;
+constexpr std::size_t MaxBcatPackageSize = 32 * 1024 * 1024;
+
+bool IsLowercaseSha256(std::string_view value) {
+    return value.size() == 64 && value.find_first_not_of("0123456789abcdef") ==
+                                     std::string_view::npos;
 }
 
-std::string HashBcatSeedHex(const std::vector<u8>& data) {
-    const auto digest =
-        Sha256(std::string_view{reinterpret_cast<const char*>(data.data()), data.size()});
-    return Common::HexToString(digest, false);
+struct BcatResponse {
+    int status = 0;
+    std::string body;
+};
+
+BcatResponse GetBcatResponse(httplib::Client& client, const std::string& path, const char* accept,
+                             std::size_t max_size) {
+    BcatResponse payload;
+    const httplib::Headers headers{{"Accept", accept}, {"User-Agent", UserAgent()}};
+    const auto result = client.Get(
+        path, headers,
+        [&](const httplib::Response& response) {
+            payload.status = response.status;
+            return payload.status == 200;
+        },
+        [&](const char* data, std::size_t length) {
+            if (length > max_size - payload.body.size()) {
+                return false;
+            }
+            payload.body.append(data, length);
+            return true;
+        });
+    if (!result || payload.status != 200) {
+        payload.body.clear();
+    }
+    return payload;
+}
+
+} // namespace
+
+std::optional<BcatSeed> DownloadBcatSeed(u64 title_id, std::string_view installed_hash) {
+    if (title_id == 0) {
+        return std::nullopt;
+    }
+
+    // This public endpoint takes no account token. Do not use account URL overrides.
+    httplib::Client client{CanonicalUrl};
+    Configure(client, ShortTimeoutSeconds);
+    const auto title = fmt::format("{:016x}", title_id);
+    const auto base_path = "/api/bcat/v1/titles/" + title;
+    const auto response =
+        GetBcatResponse(client, base_path + "/manifest", "application/json", MaxBcatManifestSize);
+    if (response.status == 404) {
+        return BcatSeed{BcatSeedStatus::NotPublished, {}, {}};
+    }
+    if (response.status != 200 || response.body.empty()) {
+        LOG_WARNING(WebService, "BCAT: could not fetch the manifest for {}", title);
+        return std::nullopt;
+    }
+
+    const auto manifest = nlohmann::json::parse(response.body, nullptr, false);
+    if (!manifest.is_object()) {
+        LOG_WARNING(WebService, "BCAT: invalid manifest for {}", title);
+        return std::nullopt;
+    }
+    const auto manifest_title = JsonValue<std::string>(manifest, "title_id", {});
+    const auto version = JsonValue<std::string>(manifest, "version", {});
+    const auto digest = JsonValue<std::string>(manifest, "sha256", {});
+    const auto package_path = base_path + "/packages/" + version;
+    const auto size_field = manifest.find("size");
+    if (manifest_title != title || !IsLowercaseSha256(digest) || version != digest ||
+        JsonValue<std::string>(manifest, "package_url", {}) != package_path ||
+        size_field == manifest.end() || !size_field->is_number_unsigned()) {
+        LOG_WARNING(WebService, "BCAT: rejected the manifest for {}", title);
+        return std::nullopt;
+    }
+    const auto size = size_field->get<u64>();
+    if (size == 0 || size > MaxBcatPackageSize) {
+        LOG_WARNING(WebService, "BCAT: invalid package size for {}", title);
+        return std::nullopt;
+    }
+    if (digest == installed_hash) {
+        return BcatSeed{BcatSeedStatus::Current, {}, digest};
+    }
+
+    const auto package =
+        GetBcatResponse(client, package_path, "application/zip", static_cast<std::size_t>(size));
+    if (package.status != 200 || package.body.size() != size ||
+        Common::HexToString(Sha256(package.body), false) != digest) {
+        LOG_WARNING(WebService, "BCAT: package download or integrity check failed for {}", title);
+        return std::nullopt;
+    }
+    return BcatSeed{BcatSeedStatus::Downloaded,
+                    std::vector<u8>(package.body.begin(), package.body.end()), digest};
 }
 
 std::optional<std::vector<u8>> PullSave(const std::string&) {

@@ -42,7 +42,9 @@ target_link_libraries(web_service PRIVATE common network nlohmann_json::nlohmann
 find_package(OpenSSL REQUIRED)
 target_link_libraries(web_service PRIVATE OpenSSL::SSL OpenSSL::Crypto)
 
-add_executable(online_activity_tests EXCLUDE_FROM_ALL ../../tools/tests/online_activity_test.cpp)
+add_executable(online_activity_tests EXCLUDE_FROM_ALL
+    ../../tools/tests/online_activity_test.cpp
+    ../../tools/tests/presence_event_parser_test.cpp)
 set_target_properties(online_activity_tests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/tests")
 target_include_directories(online_activity_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
@@ -59,3 +61,9 @@ target_link_libraries(npln_catalog_tests PRIVATE nlohmann_json::nlohmann_json Op
 if (WIN32)
     target_link_libraries(npln_catalog_tests PRIVATE ws2_32 crypt32)
 endif()
+
+add_executable(online_app_field_tests EXCLUDE_FROM_ALL ../../tools/tests/online_app_field_test.cpp)
+set_target_properties(online_app_field_tests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/tests")
+target_include_directories(online_app_field_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(online_app_field_tests PRIVATE nlohmann_json::nlohmann_json)
