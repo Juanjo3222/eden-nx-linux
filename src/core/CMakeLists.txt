@@ -1311,6 +1311,9 @@ set_target_properties(pseudo_device_id_tests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
 target_include_directories(pseudo_device_id_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(pseudo_device_id_tests PRIVATE OpenSSL::Crypto Threads::Threads)
+if(WIN32)
+    target_link_libraries(pseudo_device_id_tests PRIVATE ws2_32 crypt32)
+endif()
 
 # TODO
 
