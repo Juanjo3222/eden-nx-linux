@@ -101,6 +101,14 @@ jobs:
           ./build/tests/npln_catalog_tests.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Test persistent PIA device identity
+        shell: pwsh
+        run: |
+          cmake --build build --target pseudo_device_id_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./build/tests/pseudo_device_id_tests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Build
         run: cmake --build build --parallel -- -k 0
 

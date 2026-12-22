@@ -411,6 +411,8 @@ add_library(core STATIC
     hle/service/am/am_types.h
     hle/service/am/applet.cpp
     hle/service/am/applet.h
+    hle/service/am/pseudo_device_id.cpp
+    hle/service/am/pseudo_device_id.h
     hle/service/am/applet_manager.cpp
     hle/service/am/applet_data_broker.cpp
     hle/service/am/applet_data_broker.h
@@ -1301,6 +1303,14 @@ endif()
 target_sources(core PRIVATE hle/service/ssl/ssl_backend_openssl.cpp)
 
 target_link_libraries(core PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+
+add_executable(pseudo_device_id_tests EXCLUDE_FROM_ALL
+    hle/service/am/pseudo_device_id.cpp
+    ${PROJECT_SOURCE_DIR}/src/tests/core/pseudo_device_id.cpp)
+set_target_properties(pseudo_device_id_tests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+target_include_directories(pseudo_device_id_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(pseudo_device_id_tests PRIVATE OpenSSL::Crypto Threads::Threads)
 
 # TODO
 

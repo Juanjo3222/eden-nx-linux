@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstring>
 
+#include "common/fs/path_util.h"
 #include "common/settings.h"
 #include "common/uuid.h"
 #include "core/file_sys/control_metadata.h"
@@ -16,6 +17,7 @@
 #include "core/hle/kernel/k_transfer_memory.h"
 #include "core/hle/service/am/am_results.h"
 #include "core/hle/service/am/applet.h"
+#include "core/hle/service/am/pseudo_device_id.h"
 #include "core/hle/service/am/service/application_functions.h"
 #include "core/hle/service/am/service/storage.h"
 #include "core/hle/service/cmif_serialization.h"
@@ -384,8 +386,37 @@ Result IApplicationFunctions::NotifyRunning(Out<bool> out_became_running) {
 }
 
 Result IApplicationFunctions::GetPseudoDeviceId(Out<Common::UUID> out_pseudo_device_id) {
-    LOG_WARNING(Service_AM, "(STUBBED) called");
-    *out_pseudo_device_id = {};
+    const auto program_id = m_applet->program_id;
+    const FileSys::PatchManager patch_manager{program_id, system.GetFileSystemController(),
+                                             system.GetContentProvider()};
+    auto metadata = patch_manager.GetControlMetadata();
+    if (metadata.first == nullptr) {
+        const FileSys::PatchManager update_manager{FileSys::GetUpdateTitleID(program_id),
+                                                  system.GetFileSystemController(),
+                                                  system.GetContentProvider()};
+        metadata = update_manager.GetControlMetadata();
+    }
+
+    u64_le nacp_seed{};
+    if (metadata.first != nullptr) {
+        const auto raw_nacp = metadata.first->GetRawBytes();
+        constexpr auto offset = offsetof(FileSys::RawNACP, seed_for_pseudo_device_id);
+        if (raw_nacp.size() >= offset + sizeof(nacp_seed)) {
+            std::memcpy(&nacp_seed, raw_nacp.data() + offset, sizeof(nacp_seed));
+        }
+    }
+
+    const auto seed_path = Common::FS::GetEdenPath(Common::FS::EdenPath::ConfigDir) /
+                           "pseudo_device_seed.bin";
+    const auto identity = GetPseudoDeviceIdentity(seed_path, program_id, nacp_seed);
+    if (!identity) {
+        LOG_ERROR(Service_AM, "GetPseudoDeviceId failed for title {:016X}", program_id);
+        return ResultUnknown;
+    }
+
+    *out_pseudo_device_id = Common::UUID{identity->uuid};
+    LOG_INFO(Service_AM, "GetPseudoDeviceId applied: title={:016X}, seed={}, fingerprint={}",
+             program_id, identity->seed_created ? "created" : "loaded", identity->fingerprint);
     R_SUCCEED();
 }
 
