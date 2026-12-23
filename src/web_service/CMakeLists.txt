@@ -66,6 +66,6 @@ endif()
 add_executable(online_compatible_titles_tests EXCLUDE_FROM_ALL
     ../../tools/tests/online_compatible_titles_test.cpp)
 set_target_properties(online_compatible_titles_tests PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "/tests")
-target_include_directories(online_compatible_titles_tests PRIVATE /src)
+    RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/tests")
+target_include_directories(online_compatible_titles_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(online_compatible_titles_tests PRIVATE Threads::Threads)
