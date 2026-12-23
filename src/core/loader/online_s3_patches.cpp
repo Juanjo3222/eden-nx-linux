@@ -12,6 +12,7 @@
 #include "core/loader/online_jd22_patch.h"
 
 #ifdef ENABLE_WEB_SERVICE
+#include "common/npln_version_policy.h"
 #include "web_service/npln_patch_catalog.h"
 #endif
 
@@ -114,8 +115,14 @@ std::vector<u8> ApplyIfMatch(const std::array<u8, 0x20>& build_id, std::vector<u
             return nso;
         }
 
+        const std::size_t original_size = nso.size();
         bool applied = false;
         auto patched = ApplyOne(std::move(nso), catalog.ips, 0, &applied);
+        if (applied && catalog.changes_required && patched.size() == original_size &&
+            module_name == "main" &&
+            WebService::NplnPatchCatalog::VerifyApplied(title_id, build_id_raw, module_name, patched)) {
+            Online::NplnVersionPolicy::MarkPatchApplied(title_id, build_id_raw);
+        }
         if (applied) {
             LOG_INFO(Loader, "[Online] NPLN: catalog patch {} version {} applied (build {})",
                      catalog.id, catalog.version, build_id_raw);

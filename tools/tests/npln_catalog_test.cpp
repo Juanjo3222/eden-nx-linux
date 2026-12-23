@@ -11,6 +11,7 @@
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
 
+#include "common/npln_version_policy.h"
 #include "web_service/npln_catalog_transport.h"
 #include "web_service/npln_patch_manifest.h"
 
@@ -139,6 +140,96 @@ void TestDiscovery(EVP_PKEY* signing_key) {
         "A different catalog authority must be rejected");
 }
 
+void TestSignedVersionPolicy(EVP_PKEY* signing_key) {
+    constexpr std::int64_t now = 1797769800;
+    namespace Policy = Online::NplnVersionPolicy;
+    constexpr auto title = Policy::Splatoon3TitleId;
+    constexpr std::uint64_t splatoon2 = 0x0100f8f0000a2000ULL;
+    const auto public_key = PublicKey(signing_key);
+    const std::string build(64, 'A');
+    const std::string other_build(64, 'B');
+    const std::string title_id = "0100c2500fc20000";
+    Json accepted = Json::array({{{"game_version", "12.0.1"}, {"build_id", build}}});
+    const auto make_titles = [&](const Json& builds, bool enabled = true) {
+        return Json::array({{{"title_id", title_id}, {"enabled", enabled},
+                             {"accepted_builds", builds}}});
+    };
+    const auto verify = [&](std::uint64_t revision, const Json& entries, char tag) {
+        return Catalog::VerifyTitleIndex(SignedIndex(signing_key, revision, entries, tag),
+                                         public_key, now);
+    };
+
+    Catalog::TitleIndexState state;
+    state.Remember(verify(1, make_titles(accepted), 'a'));
+    Require(state.HasVersionPolicy(title) && !state.HasVersionPolicy(splatoon2),
+            "Only explicitly policy-managed NPLN titles should be gated");
+    Require(state.ApprovedVersions(title, build, now) == std::vector<std::string>{"12.0.1"},
+            "Verified exact build must select its approved version");
+    Require(state.ApprovedVersions(title, other_build, now).empty(),
+            "Unknown build must be refused even if display version matches");
+    Policy::Clear();
+    Require(Policy::Evaluate(title, "12.0.1", now) == false &&
+                !Policy::Evaluate(splatoon2, "5.5.2", now).has_value(),
+            "No boot decision: S3 fail closed, legacy S2 unchanged");
+    Policy::Publish({title, state.Expires(), state.ApprovedVersions(title, build, now), build});
+    Require(Policy::Evaluate(title, "12.0.1", now) == false,
+            "Approved pair alone cannot substitute for applied guarded patch");
+    Policy::MarkPatchApplied(title, other_build);
+    Require(Policy::Evaluate(title, "12.0.1", now) == false,
+            "A different main module must not mark this boot as approved");
+    Policy::MarkPatchApplied(title, build);
+    Require(Policy::Evaluate(title, "12.0.1", now) == true,
+            "Approved build and exact display version allow online identity");
+    Require(Policy::Evaluate(title, "11.3.0", now) == false &&
+                Policy::Evaluate(title, "12.0.1.0", now) == false &&
+                Policy::Evaluate(title, "", now) == false,
+            "Wrong or unknown display version must be refused");
+    Require(Policy::Evaluate(title, "12.0.1", state.Expires()) == false,
+            "Admission must expire independently of archived patches");
+    Require(!Policy::Evaluate(splatoon2, "5.5.2", now).has_value(),
+            "Another boot title must never inherit the approved decision");
+
+    auto malformed = accepted;
+    malformed.push_back(accepted.front());
+    RequireRejected([&] { verify(2, make_titles(malformed), 'b'); },
+                    "Duplicate build/version pair must be rejected");
+    malformed = accepted;
+    malformed[0]["build_id"] = std::string(64, 'a');
+    RequireRejected([&] { verify(2, make_titles(malformed), 'b'); },
+                    "Noncanonical Build ID must be rejected");
+    malformed = accepted;
+    malformed[0]["game_version"] = "";
+    RequireRejected([&] { verify(2, make_titles(malformed), 'b'); },
+                    "Empty accepted version must be rejected");
+    RequireRejected([&] { verify(2, make_titles(nullptr), 'b'); },
+                    "Null version policy must be rejected");
+
+    state.Remember(verify(2, make_titles(accepted, false), 'b'));
+    Require(state.ApprovedVersions(title, build, now).empty(),
+            "Disabled title must deny previously accepted builds");
+    RequireRejected([&] { state.Remember(verify(1, make_titles(accepted), 'a')); },
+                    "Old signed policy must not roll back a withdrawal");
+    state.Remember(verify(3, make_titles(Json::array()), 'c'));
+    Require(state.HasVersionPolicy(title) && state.ApprovedVersions(title, build, now).empty(),
+            "Explicit empty list is deny-all");
+    state.Remember(verify(4, Json::array(), 'd'));
+    Require(state.HasVersionPolicy(title) && state.ApprovedVersions(title, build, now).empty(),
+            "Removed managed title must not fall back to legacy online admission");
+    Policy::Clear();
+
+    Catalog::Patch fixture{};
+    fixture.guards.push_back({1, {1, 2}, {3, 4}});
+    const std::vector<std::uint8_t> original{0, 1, 2, 0};
+    const std::vector<std::uint8_t> patched{0, 3, 4, 0};
+    const std::vector<std::uint8_t> truncated{0, 3};
+    Require(Catalog::CheckGuards(fixture, original) &&
+                !Catalog::CheckPatchedGuards(fixture, original),
+            "Original image must first be patched before authenticating");
+    Require(Catalog::CheckPatchedGuards(fixture, patched) &&
+                !Catalog::CheckPatchedGuards(fixture, truncated),
+            "Only complete expected patched bytes satisfy the admission hook");
+}
+
 void TestConditionalRequests() {
     Catalog::ConditionalCatalogResponse cache;
     Require(cache.RequestETag(100).empty(), "An uncached response cannot request a 304");
@@ -170,6 +261,7 @@ int main(int argc, char** argv) {
         Require(signing_key != nullptr, "Cannot create fixture signing key");
 
         TestDiscovery(signing_key.get());
+        TestSignedVersionPolicy(signing_key.get());
         TestConditionalRequests();
 
         if (argc == 2) {

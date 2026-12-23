@@ -652,14 +652,16 @@ void MainWindow::OnlinePrepareOnlinePatches(const QString& filename,
     auto loader = Loader::GetLoader(*QtCommon::system, file, params.program_id,
                                     static_cast<std::size_t>(params.program_index));
     auto future = QtConcurrent::run([&loader, title_id = online_title_id] {
-        WebService::NplnPatchCatalog::WaitForTitleIndex();
-        if (!WebService::NplnPatchCatalog::IsCompatibleTitle(title_id)) {
+        WebService::NplnPatchCatalog::RefreshTitleIndexForGame();
+        if (!WebService::NplnPatchCatalog::IsCompatibleTitle(title_id) &&
+            !WebService::NplnPatchCatalog::RequiresVersionPolicy(title_id)) {
             return;
         }
         std::array<u8, 0x20> build_id{};
         if (!loader || loader->ReadMainBuildId(*QtCommon::system, build_id) !=
                            Loader::ResultStatus::Success) {
             LOG_WARNING(Frontend, "[Online] Could not identify main build for online patch");
+            WebService::NplnPatchCatalog::PrepareForGame(title_id, {});
             return;
         }
         WebService::NplnPatchCatalog::PrepareForGame(title_id, Common::HexToString(build_id));

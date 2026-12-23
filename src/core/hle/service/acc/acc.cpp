@@ -26,6 +26,7 @@
 #include "common/online_account.h"
 #include "common/online_avatar.h"
 #include "common/online_compatible_titles.h"
+#include "common/npln_version_policy.h"
 #include "common/settings.h"
 #include <ranges>
 #include "common/stb.h"
@@ -350,6 +351,14 @@ std::vector<u8> GetIdTokenBytes(Core::System& system) {
     const std::string installed_version = GetInstalledTitleVersion(system);
     const u64 test_pid = ConfiguredTestPid();
     const u64 program_id = GetIdTokenProgramId(system);
+    // A managed NPLN build denied by the signed policy must not acquire or
+    // reuse a server-issued game proof through the independent token cache.
+    if (Online::NplnVersionPolicy::IsManaged(program_id) &&
+        !Online::NplnVersionPolicy::Evaluate(program_id, installed_version).value_or(false)) {
+        cached.clear();
+        LOG_WARNING(Service_ACC, "[Online] Refusing BAAS token: signed NPLN build/version policy denied");
+        return {};
+    }
     const auto now = std::chrono::steady_clock::now();
     if (cached.empty() || now >= expiry || generation != cached_generation ||
         installed_version != cached_version || test_pid != cached_test_pid ||
@@ -1319,6 +1328,17 @@ private:
         // can't speak the wire format the server expects, and keeps the playerbase from
         // fragmenting across versions.
         const u64 program_id = GetIdTokenProgramId(system);
+        // Managed NPLN titles require the verified build/version pair from this boot.
+        // This check is independent of legacy NEX compatibility and patch archives.
+        if (Online::NplnVersionPolicy::IsManaged(program_id)) {
+            const std::string installed_version = GetInstalledTitleVersion(system);
+            if (!Online::NplnVersionPolicy::Evaluate(program_id, installed_version).value_or(false)) {
+                LOG_WARNING(Service_ACC,
+                            "[Online] Refusing online PID: signed NPLN build/version policy denied");
+                return 0xcafe;
+            }
+            return raw_pid;
+        }
         if (Online::CompatibleTitles::Table().contains(program_id)) {
             const std::string installed_version = GetInstalledTitleVersion(system);
             if (!Online::CompatibleTitles::IsVersionOk(program_id, installed_version)) {

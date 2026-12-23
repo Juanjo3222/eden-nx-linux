@@ -16,17 +16,23 @@ struct Lookup {
     std::string id;
     std::uint64_t version{};
     std::vector<std::uint8_t> ips;
+    bool changes_required{};
 };
 
 // Prepare on a frontend worker before loading the ROM. The loader never does HTTP.
 // Start once per process. Wait only on a frontend worker, never in the loader.
 void StartTitleIndexCheck();
 void WaitForTitleIndex();
+// Refresh signed admission policy on the frontend worker, not from account IPC.
+void RefreshTitleIndexForGame();
+bool RequiresVersionPolicy(std::uint64_t title_id);
 bool IsCompatibleTitle(std::uint64_t title_id);
 void PrepareForGame(std::uint64_t title_id, const std::string& build_id);
 void EndGame();
 bool HasEntry(std::uint64_t title_id, std::string_view build_id, std::string_view module);
 Lookup Find(std::uint64_t title_id, std::string_view build_id, std::string_view module,
             std::span<const std::uint8_t> image);
+bool VerifyApplied(std::uint64_t title_id, std::string_view build_id, std::string_view module,
+                   std::span<const std::uint8_t> image);
 
 } // namespace WebService::NplnPatchCatalog

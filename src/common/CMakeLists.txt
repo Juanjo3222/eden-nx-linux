@@ -107,6 +107,7 @@ add_library(
     online_avatar.cpp
     online_avatar.h
     online_compatible_titles.h
+    npln_version_policy.h
     online_friends.cpp
     online_friends.h
     online_nat.cpp

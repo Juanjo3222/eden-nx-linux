@@ -62,3 +62,10 @@ target_link_libraries(npln_catalog_tests PRIVATE nlohmann_json::nlohmann_json Op
 if (WIN32)
     target_link_libraries(npln_catalog_tests PRIVATE ws2_32 crypt32)
 endif()
+
+add_executable(online_compatible_titles_tests EXCLUDE_FROM_ALL
+    ../../tools/tests/online_compatible_titles_test.cpp)
+set_target_properties(online_compatible_titles_tests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "/tests")
+target_include_directories(online_compatible_titles_tests PRIVATE /src)
+target_link_libraries(online_compatible_titles_tests PRIVATE Threads::Threads)

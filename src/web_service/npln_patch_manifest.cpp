@@ -211,6 +211,25 @@ TitleIndex VerifyTitleIndex(const std::string& envelope, const std::string& publ
             !index.titles.emplace(title_id, entry.at("enabled").get<bool>()).second) {
             throw std::runtime_error("Invalid or duplicate title index target");
         }
+        if (const auto policy = entry.find("accepted_builds"); policy != entry.end()) {
+            if (!policy->is_array() || policy->size() > 64) {
+                throw std::runtime_error("Invalid approved build list");
+            }
+            auto& builds = index.accepted_builds[title_id];
+            std::set<std::pair<std::string, std::string>> seen;
+            for (const auto& record : *policy) {
+                const auto version = record.at("game_version").get<std::string>();
+                const auto build = record.at("build_id").get<std::string>();
+                if (version.empty() || version.size() > 64 ||
+                    version.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-_") != std::string::npos ||
+                    build.size() != 64 ||
+                    build.find_first_not_of("0123456789ABCDEF") != std::string::npos ||
+                    !seen.emplace(version, build).second) {
+                    throw std::runtime_error("Invalid or duplicate approved build");
+                }
+                builds.push_back({version, build});
+            }
+        }
     }
     return index;
 }
@@ -220,13 +239,41 @@ void TitleIndexState::Remember(const TitleIndex& index) {
         throw std::runtime_error("Title index revision rollback or conflict rejected");
     }
     titles = index.titles;
+    accepted_builds = index.accepted_builds;
+    for (const auto& [title_id, builds] : accepted_builds) {
+        managed_titles.insert(title_id);
+    }
     revision = index.revision;
+    expires = index.expires;
     etag = index.etag;
 }
 
 bool TitleIndexState::HasTitle(std::uint64_t title_id) const {
     const auto entry = titles.find(title_id);
     return entry != titles.end() && entry->second;
+}
+
+bool TitleIndexState::HasVersionPolicy(std::uint64_t title_id) const {
+    return managed_titles.contains(title_id);
+}
+
+std::vector<std::string> TitleIndexState::ApprovedVersions(std::uint64_t title_id,
+                                                          std::string_view build_id,
+                                                          std::int64_t now) const {
+    std::vector<std::string> versions;
+    if (now >= expires || !HasTitle(title_id)) {
+        return versions;
+    }
+    const auto policy = accepted_builds.find(title_id);
+    if (policy == accepted_builds.end()) {
+        return versions;
+    }
+    for (const auto& build : policy->second) {
+        if (build.build_id == build_id) {
+            versions.push_back(build.game_version);
+        }
+    }
+    return versions;
 }
 
 Manifest VerifyManifest(const std::string& envelope, const std::string& public_key,
@@ -313,6 +360,14 @@ bool CheckGuards(const Patch& patch, std::span<const std::uint8_t> image) {
         }
     }
     return true;
+}
+
+bool CheckPatchedGuards(const Patch& patch, std::span<const std::uint8_t> image) {
+    return !patch.guards.empty() && std::all_of(patch.guards.begin(), patch.guards.end(),
+        [&](const Guard& guard) {
+            return guard.offset <= image.size() && guard.patched.size() <= image.size() - guard.offset &&
+                   std::equal(guard.patched.begin(), guard.patched.end(), image.begin() + guard.offset);
+        });
 }
 
 } // namespace WebService::NplnPatchCatalog

@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "common/common_types.h"
+#include "common/npln_version_policy.h"
 
 // Required game version per title for Online's servers. The signed game catalog
 // (service-catalog/v1/game-catalog, see web_service/game_catalog) is the source of truth once a
@@ -40,7 +41,7 @@ inline const std::unordered_map<u64, std::string>& BuiltInTable() {
         {0x01009b500007c000, "5.5.1"},  // ARMS
         {0x0100bde00862a000, "3.1.1"},  // Mario Tennis Aces
         {0x0100c9c00e25c000, "4.0.0"},  // Mario Golf: Super Rush
-        {0x0100c2500fc20000, "11.3.0"}, // Splatoon 3
+        {NplnVersionPolicy::Splatoon3TitleId, ""}, // Splatoon 3: signed NPLN policy only
         {0x01009b90006dc000, "3.0.3"},  // Super Mario Maker 2
         {0x010015100b514000, "1.2.1"},  // Super Mario Bros. Wonder
         {0x0100277011f1a000, "1.0.2"},  // Super Mario Bros. 35
@@ -211,6 +212,11 @@ inline std::optional<int> CompareVersions(std::string_view lhs, std::string_view
 // matches "1.1.1" and "01.50" matches "1.50"). An unknown version (empty) is let through, as
 // before; a version that can't be compared numerically must match the table text exactly.
 inline bool IsVersionOk(u64 program_id, const std::string& installed_version) {
+    // Membership remains in the legacy table for presence/tuning, not admission.
+    // Never authorize Splatoon 3 using an absent or stale hardcoded version.
+    if (program_id == NplnVersionPolicy::Splatoon3TitleId) {
+        return false;
+    }
     const auto* catalog = Detail::ActiveCatalog();
     if (catalog && catalog->blocked.contains(program_id)) {
         return false;

@@ -16,6 +16,7 @@
 
 #include "common/fs/path_util.h"
 #include "common/logging.h"
+#include "common/npln_version_policy.h"
 #include "web_service/online_api.h"
 #include "web_service/npln_catalog_transport.h"
 #include "web_service/npln_patch_catalog.h"
@@ -35,6 +36,8 @@ constexpr auto RefreshInterval = std::chrono::minutes(15);
 struct State {
     std::mutex mutex;
     std::once_flag initialized;
+    std::mutex index_download_mutex;
+    std::chrono::steady_clock::time_point last_index_attempt{};
     PatchState patches;
     TitleIndexState index;
     ConditionalCatalogResponse title_index_response;
@@ -171,6 +174,15 @@ void SaveCache(const std::string& envelope, std::uint64_t revision, const std::s
 void DownloadTitleIndex() {
     try {
         auto& state = Cache();
+        // Startup and a frontend launch can overlap. Never run two index downloads.
+        std::unique_lock download_lock(state.index_download_mutex, std::try_to_lock);
+        if (!download_lock.owns_lock()) {
+            return;
+        }
+        {
+            std::scoped_lock lock(state.mutex);
+            state.last_index_attempt = std::chrono::steady_clock::now();
+        }
         std::call_once(state.initialized, LoadCache);
         httplib::Client client(OnlineApi::BaseUrl());
         client.set_connection_timeout(5);
@@ -363,6 +375,32 @@ void WaitForTitleIndex() {
     state.index_check.wait_until(state.index_deadline);
 }
 
+void RefreshTitleIndexForGame() {
+    WaitForTitleIndex();
+    auto& state = Cache();
+    std::call_once(state.initialized, LoadCache);
+    {
+        std::scoped_lock lock(state.mutex);
+        const auto minimum_interval = state.index.Expires() > Now()
+                                          ? RefreshInterval
+                                          : std::chrono::seconds(15);
+        if (std::chrono::steady_clock::now() - state.last_index_attempt < minimum_interval) {
+            return;
+        }
+    }
+    DownloadTitleIndex();
+}
+
+bool RequiresVersionPolicy(std::uint64_t title_id) {
+    if (title_id == Online::NplnVersionPolicy::Splatoon3TitleId) {
+        return true;
+    }
+    auto& state = Cache();
+    std::call_once(state.initialized, LoadCache);
+    std::scoped_lock lock(state.mutex);
+    return state.index.HasVersionPolicy(title_id);
+}
+
 bool IsCompatibleTitle(std::uint64_t title_id) {
     auto& state = Cache();
     std::call_once(state.initialized, LoadCache);
@@ -373,6 +411,15 @@ bool IsCompatibleTitle(std::uint64_t title_id) {
 
 void PrepareForGame(std::uint64_t title_id, const std::string& build_id) {
     WaitForTitleIndex();
+    // Admission policy has a different lifetime than archived executable patches.
+    // Publish a denial even if a managed title was disabled, removed or unreadable.
+    if (RequiresVersionPolicy(title_id)) {
+        auto& state = Cache();
+        std::scoped_lock lock(state.mutex);
+        Online::NplnVersionPolicy::Publish({
+            title_id, state.index.Expires(), state.index.ApprovedVersions(title_id, build_id, Now()),
+            build_id});
+    }
     if (!IsCompatibleTitle(title_id)) {
         return;
     }
@@ -444,6 +491,7 @@ void PrepareForGame(std::uint64_t title_id, const std::string& build_id) {
 }
 
 void EndGame() {
+    Online::NplnVersionPolicy::Clear();
     auto& state = Cache();
     std::scoped_lock lock(state.mutex);
     state.patches.EndGame();
@@ -478,7 +526,16 @@ Lookup Find(std::uint64_t title_id, std::string_view build_id, std::string_view 
     }
 
     result.ips = patch->ips;
+    result.changes_required = !CheckPatchedGuards(*patch, image);
     return result;
+}
+
+bool VerifyApplied(std::uint64_t title_id, std::string_view build_id, std::string_view module,
+                   std::span<const std::uint8_t> image) {
+    auto& state = Cache();
+    std::scoped_lock lock(state.mutex);
+    const auto patch = Select(state, title_id, build_id, module);
+    return patch && patch->enabled && CheckPatchedGuards(*patch, image);
 }
 
 } // namespace WebService::NplnPatchCatalog
