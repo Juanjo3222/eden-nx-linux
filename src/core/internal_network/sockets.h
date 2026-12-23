@@ -114,6 +114,10 @@ public:
 
     virtual Errno SetNonBlock(bool enable) = 0;
 
+    // IPv4 hop limit (IPPROTO_IP/IP_TTL), separate from SOL_SOCKET options.
+    virtual Errno SetIpTtl(u32 ttl) = 0;
+    virtual std::pair<u32, Errno> GetIpTtl() = 0;
+
     // [Online] IPPROTO_TCP-level option, not SOL_SOCKET -- the generic SetSockOpt/GetSockOpt
     // helpers below hardcode SOL_SOCKET and can't reach it. A portable networking stack
     // (Splatoon 3's gRPC/NintendoSDK_NPLN stack does this) commonly disables Nagle's algorithm
@@ -202,6 +206,8 @@ public:
 
     Errno SetNonBlock(bool enable) override;
 
+    Errno SetIpTtl(u32 ttl) override;
+    std::pair<u32, Errno> GetIpTtl() override;
     Errno SetNoDelay(bool enable) override;
     std::pair<bool, Errno> GetNoDelay() override;
 

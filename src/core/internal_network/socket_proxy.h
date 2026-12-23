@@ -81,6 +81,8 @@ public:
 
     Errno SetNonBlock(bool enable) override;
 
+    Errno SetIpTtl(u32 ttl) override;
+    std::pair<u32, Errno> GetIpTtl() override;
     Errno SetNoDelay(bool enable) override;
     std::pair<bool, Errno> GetNoDelay() override;
 
@@ -94,6 +96,7 @@ public:
 private:
     bool broadcast = false;
     bool no_delay = false;
+    u32 ip_ttl = 64;
     bool reuse_addr = false;
     bool keep_alive = false;
     bool linger_enable = false;

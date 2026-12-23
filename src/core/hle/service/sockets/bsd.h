@@ -61,6 +61,10 @@ private:
         Network::Type type = Network::Type::DGRAM;
         Network::Protocol protocol = Network::Protocol::UDP;
         u16 bound_port = 0;
+        u32 send_timeout = 0;
+        u32 receive_timeout = 0;
+        std::optional<u32> requested_send_buffer;
+        std::optional<u32> requested_receive_buffer;
         // Set once the guest shuts the socket down; a shut-down socket must never be parked.
         bool shut_down = false;
         bool sni_injected = false;

@@ -11,6 +11,7 @@
 #include "common/zstd_compression.h"
 #include "core/internal_network/network.h"
 #include "core/internal_network/network_interface.h"
+#include "core/internal_network/ipv4_ttl.h"
 #include "core/internal_network/socket_proxy.h"
 #include "network/network.h"
 
@@ -315,6 +316,19 @@ Errno ProxySocket::SetRcvTimeo(u32 value) {
 Errno ProxySocket::SetNonBlock(bool enable) {
     blocking = !enable;
     return Errno::SUCCESS;
+}
+
+Errno ProxySocket::SetIpTtl(u32 ttl) {
+    if (!Detail::ValidIpv4Ttl(ttl)) {
+        return Errno::INVAL;
+    }
+    // Virtual proxy sockets do not have a native IP header. Preserve their option state.
+    ip_ttl = ttl;
+    return Errno::SUCCESS;
+}
+
+std::pair<u32, Errno> ProxySocket::GetIpTtl() {
+    return {ip_ttl, Errno::SUCCESS};
 }
 
 Errno ProxySocket::SetNoDelay(bool enable) {

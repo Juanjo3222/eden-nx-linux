@@ -39,6 +39,7 @@
 #include "common/settings.h"
 #include "core/internal_network/network.h"
 #include "core/internal_network/network_interface.h"
+#include "core/internal_network/ipv4_ttl.h"
 #include "core/internal_network/sockets.h"
 #include "network/network.h"
 
@@ -1166,11 +1167,14 @@ Errno Socket::Shutdown(ShutdownHow how) {
 }
 
 std::pair<s32, Errno> Socket::Recv(int flags, std::span<u8> message) {
-    ASSERT(flags == 0);
+    if ((static_cast<u32>(flags) & ~FLAG_MSG_PEEK) != 0) {
+        return {-1, Errno::INVAL};
+    }
+    const int native_flags = (flags & FLAG_MSG_PEEK) != 0 ? MSG_PEEK : 0;
     ASSERT(message.size() < static_cast<size_t>((std::numeric_limits<int>::max)()));
 
     const auto result =
-        recv(fd, reinterpret_cast<char*>(message.data()), static_cast<int>(message.size()), 0);
+        recv(fd, reinterpret_cast<char*>(message.data()), static_cast<int>(message.size()), native_flags);
     if (result != SOCKET_ERROR) {
         return {static_cast<s32>(result), Errno::SUCCESS};
     }
@@ -1185,7 +1189,10 @@ std::pair<s32, Errno> Socket::Recv(int flags, std::span<u8> message) {
 }
 
 std::pair<s32, Errno> Socket::RecvFrom(int flags, std::span<u8> message, SockAddrIn* addr) {
-    ASSERT(flags == 0);
+    if ((static_cast<u32>(flags) & ~FLAG_MSG_PEEK) != 0) {
+        return {-1, Errno::INVAL};
+    }
+    const int native_flags = (flags & FLAG_MSG_PEEK) != 0 ? MSG_PEEK : 0;
     ASSERT(message.size() < static_cast<size_t>((std::numeric_limits<int>::max)()));
 
     sockaddr_in addr_in{};
@@ -1194,7 +1201,7 @@ std::pair<s32, Errno> Socket::RecvFrom(int flags, std::span<u8> message, SockAdd
     sockaddr* const p_addr_in = addr ? reinterpret_cast<sockaddr*>(&addr_in) : nullptr;
 
     const auto result = recvfrom(fd, reinterpret_cast<char*>(message.data()),
-                                 static_cast<int>(message.size()), 0, p_addr_in, p_addrlen);
+                                 static_cast<int>(message.size()), native_flags, p_addr_in, p_addrlen);
     if (result != SOCKET_ERROR) {
         if (addr) {
             *addr = TranslateToSockAddrIn(addr_in, addrlen);
@@ -1369,6 +1376,31 @@ Errno Socket::SetNonBlock(bool enable) {
 
 // [Online] IPPROTO_TCP-level, so these can't go through the generic SetSockOpt/GetSockOpt
 // helpers above (they hardcode SOL_SOCKET). See the declaration comment in sockets.h.
+Errno Socket::SetIpTtl(u32 ttl) {
+    switch (Detail::SetNativeIpv4Ttl(fd, ttl)) {
+    case Detail::TtlResult::Success:
+        return Errno::SUCCESS;
+    case Detail::TtlResult::Invalid:
+        return Errno::INVAL;
+    case Detail::TtlResult::SocketError:
+        return GetAndLogLastError();
+    }
+    return Errno::INVAL;
+}
+
+std::pair<u32, Errno> Socket::GetIpTtl() {
+    u32 ttl = 0;
+    switch (Detail::GetNativeIpv4Ttl(fd, ttl)) {
+    case Detail::TtlResult::Success:
+        return {ttl, Errno::SUCCESS};
+    case Detail::TtlResult::Invalid:
+        return {0, Errno::INVAL};
+    case Detail::TtlResult::SocketError:
+        return {0, GetAndLogLastError()};
+    }
+    return {0, Errno::INVAL};
+}
+
 Errno Socket::SetNoDelay(bool enable) {
     const int value = enable ? 1 : 0;
     const int result = setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&value),

@@ -26,6 +26,7 @@
 
 #include "common/hex_util.h"
 #include "common/online_nat.h"
+#include "common/npln_version_policy.h"
 #include "common/socket_types.h"
 #include "common/swap.h"
 #include "core/arm/debug.h"
@@ -36,6 +37,7 @@
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/sockets/bsd.h"
 #include "core/hle/service/sockets/online_uch.h"
+#include "core/hle/service/sockets/pia_socket_compat.h"
 #include "core/hle/service/sockets/sfdnsres.h"
 #include "core/hle/service/sockets/sockets_translate.h"
 #include "core/hle/service/ssl/ssl_pending_registry.h"
@@ -53,6 +55,43 @@ using Common::Unexpected;
 namespace Service::Sockets {
 
 namespace {
+
+// Bounded metadata-only logging for real Splatoon 3 network diagnostics.
+enum class PiaDiagnosticKind { Control, Stun, Batch };
+
+bool PiaDiagnosticAllowed(u64 program_id, PiaDiagnosticKind kind = PiaDiagnosticKind::Control) {
+    if (program_id != Online::NplnVersionPolicy::Splatoon3TitleId) {
+        return false;
+    }
+    static std::mutex mutex;
+    static auto window = std::chrono::steady_clock::now();
+    static std::array<unsigned, 3> counts{};
+    std::lock_guard lock(mutex);
+    const auto now = std::chrono::steady_clock::now();
+    if (now - window >= std::chrono::seconds{10}) {
+        window = now;
+        counts.fill(0);
+    }
+    auto& count = counts[static_cast<size_t>(kind)];
+    const unsigned limit = kind == PiaDiagnosticKind::Stun ? 256 : 64;
+    if (count >= limit) {
+        return false;
+    }
+    ++count;
+    return true;
+}
+
+void LogPiaStun(u64 program_id, s32 fd, const char* direction, std::span<const u8> data,
+                s32 result, int error) {
+    if (program_id != Online::NplnVersionPolicy::Splatoon3TitleId) {
+        return;
+    }
+    const auto header = PiaSocket::ReadStunHeader(data);
+    if (header && PiaDiagnosticAllowed(program_id, PiaDiagnosticKind::Stun)) {
+        LOG_INFO(Service, "[PIA] UDP {} fd={} len={} method={} class={} result={} errno={}",
+                 direction, fd, data.size(), header->method, header->message_class, result, error);
+    }
+}
 
 // A parked socket's peer can keep sending real P2P data (island/session traffic, not just NAT
 // probes) while nothing is reading it. The original parking scheme only survived being
@@ -1318,7 +1357,29 @@ std::pair<s32, Network::Errno> BSD::SelectWait(
             return {-1, Network::Errno::BADF};
         }
 
-        auto result = Network::Poll(live, remaining);
+        std::vector<bool> buffered_ready(live.size(), false);
+        {
+            std::lock_guard lock(fd_table_mutex);
+            for (size_t k = 0; k < live.size(); ++k) {
+                const auto j = live_index[k];
+                const auto& descriptor = file_descriptors[polled_fds[j]];
+                buffered_ready[k] = descriptor && descriptor->socket == held_sockets[j] &&
+                                    True(live[k].events & Network::PollEvents::In) &&
+                                    !descriptor->pending_datagrams.empty();
+            }
+        }
+        const bool any_buffered = std::any_of(buffered_ready.begin(), buffered_ready.end(),
+                                              [](bool ready) { return ready; });
+        auto result = Network::Poll(live, any_buffered ? 0 : remaining);
+        if (result.second == Network::Errno::SUCCESS && any_buffered) {
+            result.first = 0;
+            for (size_t k = 0; k < live.size(); ++k) {
+                if (buffered_ready[k]) {
+                    live[k].revents |= Network::PollEvents::In;
+                }
+                result.first += live[k].revents != Network::PollEvents{} ? 1 : 0;
+            }
+        }
 
         bool newly_closed = false;
         bool live_event = false;
@@ -1436,6 +1497,17 @@ std::pair<s32, Errno> BSD::PollImpl(std::vector<u8>& write_buffer, std::span<con
     // Decrypted TLS bytes are already readable even when the host socket is empty.
     // Check before the blocking wait: checking only afterwards can wait for the
     // entire timeout (or forever) while the guest's response is already buffered.
+    std::vector<bool> buffered_ready(valid_indices.size(), false);
+    {
+        std::lock_guard lock(fd_table_mutex);
+        for (size_t j = 0; j < valid_indices.size(); ++j) {
+            const auto& descriptor = file_descriptors[fds[valid_indices[j]].fd];
+            buffered_ready[j] = descriptor && True(host_pollfds[j].events & Network::PollEvents::In) &&
+                                !descriptor->pending_datagrams.empty();
+        }
+    }
+    const bool any_buffered = std::any_of(buffered_ready.begin(), buffered_ready.end(),
+                                          [](bool ready) { return ready; });
     const bool any_ssl_pending = std::any_of(
         host_pollfds.begin(), host_pollfds.end(), [](const Network::PollFD& entry) {
             return True(entry.events & Network::PollEvents::In) &&
@@ -1443,7 +1515,7 @@ std::pair<s32, Errno> BSD::PollImpl(std::vector<u8>& write_buffer, std::span<con
         });
     std::pair<s32, Network::Errno> result{0, Network::Errno::SUCCESS};
     if (!host_pollfds.empty()) {
-        result = Network::Poll(host_pollfds, (any_invalid || any_ssl_pending) ? 0 : timeout);
+        result = Network::Poll(host_pollfds, (any_invalid || any_ssl_pending || any_buffered) ? 0 : timeout);
     }
 
     for (size_t j = 0; j < valid_indices.size(); ++j) {
@@ -1459,6 +1531,9 @@ std::pair<s32, Errno> BSD::PollImpl(std::vector<u8>& write_buffer, std::span<con
             if (result.first <= 0) {
                 result.first = 1;
             }
+        }
+        if (buffered_ready[j]) {
+            host_pollfds[j].revents |= Network::PollEvents::In;
         }
         fds[i].revents = Translate(host_pollfds[j].revents);
     }
@@ -1681,6 +1756,25 @@ Errno BSD::BindImpl(s32 fd, std::span<const u8> addr) {
     FileDescriptor& descriptor = *file_descriptors[fd];
     if (descriptor.type == Network::Type::DGRAM && addr_in.portno > 0) {
         auto [parked, queued] = TakeParkedUdpSocket(addr_in.portno);
+        if (parked && system.GetApplicationProcessProgramID() == Online::NplnVersionPolicy::Splatoon3TitleId) {
+            const auto [ttl, ttl_error] = descriptor.socket->GetIpTtl();
+            const auto [reuse, reuse_error] = descriptor.socket->GetReuseAddr();
+            const auto [broadcast, broadcast_error] = descriptor.socket->GetBroadcast();
+            const auto success = Network::Errno::SUCCESS;
+            const bool restored = parked->SetNonBlock((descriptor.flags & Network::FLAG_O_NONBLOCK) != 0) == success &&
+                                  parked->SetRcvTimeo(descriptor.receive_timeout) == success &&
+                                  parked->SetSndTimeo(descriptor.send_timeout) == success &&
+                                  (ttl_error != success || parked->SetIpTtl(ttl) == success) &&
+                                  (reuse_error != success || parked->SetReuseAddr(reuse) == success) &&
+                                  (broadcast_error != success || parked->SetBroadcast(broadcast) == success) &&
+                                  (!descriptor.requested_receive_buffer || parked->SetRcvBuf(*descriptor.requested_receive_buffer) == success) &&
+                                  (!descriptor.requested_send_buffer || parked->SetSndBuf(*descriptor.requested_send_buffer) == success);
+            if (!restored) {
+                parked->Close();
+                parked.reset();
+                LOG_WARNING(Service, "[PIA] Parked UDP options could not be restored; binding a fresh socket");
+            }
+        }
         if (parked) {
             LOG_INFO(Service,
                      "[Online] Reusing parked UDP socket for port {} ({} buffered datagram(s))",
@@ -1693,8 +1787,11 @@ Errno BSD::BindImpl(s32 fd, std::span<const u8> addr) {
             descriptor.bound_port = addr_in.portno;
             // Datagrams the drain thread caught while this socket sat parked go first, so
             // RecvFrom serves them before anything read live off the socket from here on.
-            for (auto& datagram : queued) {
-                descriptor.pending_datagrams.push_back(std::move(datagram));
+            {
+                std::lock_guard lock(fd_table_mutex);
+                for (auto& datagram : queued) {
+                    descriptor.pending_datagrams.push_back(std::move(datagram));
+                }
             }
             return Errno::SUCCESS;
         }
@@ -1898,6 +1995,17 @@ Errno BSD::GetSockOptImpl(s32 fd, u32 level, OptName optname, std::vector<u8>& o
         return Translate(getsockopt_err);
     }
 
+    if (level == PiaSocket::GuestIpLevel && static_cast<u32>(optname) == PiaSocket::GuestIpTtlOption) {
+        if (optval.size() != sizeof(u32)) {
+            return Errno::INVAL;
+        }
+        const auto [ttl, error] = file_descriptors[fd]->socket->GetIpTtl();
+        if (error == Network::Errno::SUCCESS) {
+            PutValue(optval, ttl);
+        }
+        return Translate(error);
+    }
+
     if (level != static_cast<u32>(SocketLevel::SOCKET)) {
         // [Online] SetSockOptImpl already tolerates any level it doesn't specifically implement
         // (returns SUCCESS, matching Ryujinx-Online's own generic tolerant fallback) -- this must
@@ -2011,6 +2119,25 @@ Errno BSD::SetSockOptImpl(s32 fd, u32 level, OptName optname, std::span<const u8
         return Translate(file_descriptors[fd]->socket->SetNoDelay(value != 0));
     }
 
+    if (level == PiaSocket::GuestIpLevel && static_cast<u32>(optname) == PiaSocket::GuestIpTtlOption) {
+        if (optval.size() != sizeof(u32)) {
+            return Errno::INVAL;
+        }
+        const auto ttl = GetValue<u32>(optval);
+        auto& socket = *file_descriptors[fd]->socket;
+        const auto error = socket.SetIpTtl(ttl);
+        if (PiaDiagnosticAllowed(system.GetApplicationProcessProgramID())) {
+            const auto [effective, read_error] = error == Network::Errno::SUCCESS
+                                                    ? socket.GetIpTtl()
+                                                    : std::pair{u32{0}, error};
+            LOG_INFO(Service, "[PIA] IP_TTL fd={} requested={} effective={} applied={} errno={} read_errno={}",
+                     fd, ttl, effective, error == Network::Errno::SUCCESS &&
+                                             read_error == Network::Errno::SUCCESS && effective == ttl,
+                     static_cast<int>(error), static_cast<int>(read_error));
+        }
+        return Translate(error);
+    }
+
     if (level != static_cast<u32>(SocketLevel::SOCKET)) {
         LOG_WARNING(Service, "(STUBBED) setsockopt with level={}, optname={}", level, optname);
         return Errno::SUCCESS;
@@ -2077,14 +2204,34 @@ Errno BSD::SetSockOptImpl(s32 fd, u32 level, OptName optname, std::span<const u8
     case OptName::BROADCAST:
         ASSERT(value == 0 || value == 1);
         return Translate(socket->SetBroadcast(value != 0));
-    case OptName::SNDBUF:
-        return Translate(socket->SetSndBuf(value));
-    case OptName::RCVBUF:
-        return Translate(socket->SetRcvBuf(value));
-    case OptName::SNDTIMEO:
-        return Translate(socket->SetSndTimeo(value));
-    case OptName::RCVTIMEO:
-        return Translate(socket->SetRcvTimeo(value));
+    case OptName::SNDBUF: {
+        const auto error = socket->SetSndBuf(value);
+        if (error == Network::Errno::SUCCESS) {
+            descriptor.requested_send_buffer = value;
+        }
+        return Translate(error);
+    }
+    case OptName::RCVBUF: {
+        const auto error = socket->SetRcvBuf(value);
+        if (error == Network::Errno::SUCCESS) {
+            descriptor.requested_receive_buffer = value;
+        }
+        return Translate(error);
+    }
+    case OptName::SNDTIMEO: {
+        const auto error = socket->SetSndTimeo(value);
+        if (error == Network::Errno::SUCCESS) {
+            descriptor.send_timeout = value;
+        }
+        return Translate(error);
+    }
+    case OptName::RCVTIMEO: {
+        const auto error = socket->SetRcvTimeo(value);
+        if (error == Network::Errno::SUCCESS) {
+            descriptor.receive_timeout = value;
+        }
+        return Translate(error);
+    }
     case OptName::NOSIGPIPE:
         LOG_WARNING(Service, "(STUBBED) setting NOSIGPIPE to {}", value);
         return Errno::SUCCESS;
@@ -2124,6 +2271,18 @@ std::pair<s32, Errno> BSD::RecvImpl(s32 fd, u32 flags, std::vector<u8>& message)
     }
 
     FileDescriptor& descriptor = *file_descriptors[fd];
+
+    if (descriptor.type == Network::Type::DGRAM) {
+        bool has_buffered = false;
+        {
+            std::lock_guard lock(fd_table_mutex);
+            has_buffered = !descriptor.pending_datagrams.empty();
+        }
+        if (has_buffered) {
+            std::vector<u8> sender;
+            return RecvFromImpl(fd, flags, message, sender);
+        }
+    }
 
     // Apply flags
     using Network::FLAG_MSG_DONTWAIT;
@@ -2203,6 +2362,10 @@ std::pair<s32, Errno> BSD::RecvImpl(s32 fd, u32 flags, std::vector<u8>& message)
         descriptor.socket->SetNonBlock(false);
     }
 
+    if (!descriptor.is_connection_based && ret > 0 && bsd_errno == Errno::SUCCESS) {
+        LogPiaStun(system.GetApplicationProcessProgramID(), fd, "recv",
+                   std::span<const u8>{message.data(), static_cast<size_t>(ret)}, ret, 0);
+    }
     return {ret, bsd_errno};
 }
 
@@ -2228,10 +2391,20 @@ std::pair<s32, Errno> BSD::RecvFromImpl(s32 fd, u32 flags, std::vector<u8>& mess
     // Serve anything a parked socket's drain thread buffered for this fd before touching the
     // live socket, oldest first — otherwise a reused parked socket would silently skip straight
     // past data that arrived during the close/park/rebind gap.
-    if (!descriptor.pending_datagrams.empty()) {
-        auto [buffered_data, buffered_addr] = std::move(descriptor.pending_datagrams.front());
-        descriptor.pending_datagrams.pop_front();
-
+    std::optional<std::pair<std::vector<u8>, Network::SockAddrIn>> buffered;
+    {
+        std::lock_guard lock(fd_table_mutex);
+        if (!descriptor.pending_datagrams.empty()) {
+            if ((flags & Network::FLAG_MSG_PEEK) != 0) {
+                buffered = descriptor.pending_datagrams.front();
+            } else {
+                buffered = std::move(descriptor.pending_datagrams.front());
+                descriptor.pending_datagrams.pop_front();
+            }
+        }
+    }
+    if (buffered) {
+        const auto& [buffered_data, buffered_addr] = *buffered;
         const s32 ret = static_cast<s32>((std::min)(message.size(), buffered_data.size()));
         std::copy_n(buffered_data.begin(), ret, message.begin());
 
@@ -2246,6 +2419,8 @@ std::pair<s32, Errno> BSD::RecvFromImpl(s32 fd, u32 flags, std::vector<u8>& mess
                       DescribePrudpLite(
                           std::span<const u8>{message.data(), static_cast<size_t>(ret)}));
         }
+        LogPiaStun(system.GetApplicationProcessProgramID(), fd, "recv-buffered",
+                   std::span<const u8>{message.data(), static_cast<size_t>(ret)}, ret, 0);
         return {ret, Errno::SUCCESS};
     }
 
@@ -2310,6 +2485,10 @@ std::pair<s32, Errno> BSD::RecvFromImpl(s32 fd, u32 flags, std::vector<u8>& mess
                     local.portno != 0) {
                     Common::OnlineNat::SetObservedPortMapping(local.portno,
                                                               static_cast<u16>(ext_port));
+                    if (PiaDiagnosticAllowed(system.GetApplicationProcessProgramID())) {
+                        LOG_INFO(Service, "[PIA] NNCS response fd={} mapped=true translated={}",
+                                 fd, local.portno != ext_port);
+                    }
                     if (local.portno != ext_port) {
                         LOG_INFO(Service, "[Online] NAT check: local UDP port {} leaves as {}",
                                  local.portno, ext_port);
@@ -2319,6 +2498,10 @@ std::pair<s32, Errno> BSD::RecvFromImpl(s32 fd, u32 flags, std::vector<u8>& mess
         }
     }
 
+    if (!descriptor.is_connection_based && ret > 0 && bsd_errno == Errno::SUCCESS) {
+        LogPiaStun(system.GetApplicationProcessProgramID(), fd, "recvfrom",
+                   std::span<const u8>{message.data(), static_cast<size_t>(ret)}, ret, 0);
+    }
     return {ret, bsd_errno};
 }
 
@@ -2349,7 +2532,23 @@ std::pair<s32, Errno> BSD::SendImpl(s32 fd, u32 flags, std::span<const u8> messa
         }
     }
 
+    const bool datagram_dontwait = descriptor.type == Network::Type::DGRAM &&
+                                   (flags & Network::FLAG_MSG_DONTWAIT) != 0;
+    const bool temporary_nonblock = datagram_dontwait &&
+                                    (descriptor.flags & Network::FLAG_O_NONBLOCK) == 0;
+    if (datagram_dontwait) {
+        flags &= ~Network::FLAG_MSG_DONTWAIT;
+    }
+    if (temporary_nonblock) {
+        const auto error = descriptor.socket->SetNonBlock(true);
+        if (error != Network::Errno::SUCCESS) {
+            return {-1, Translate(error)};
+        }
+    }
     auto [sent_bytes, err] = descriptor.socket->Send(send_buf, flags);
+    if (temporary_nonblock) {
+        descriptor.socket->SetNonBlock(false);
+    }
     if (err == Network::Errno::SUCCESS && !injected_buf.empty()) {
         sent_bytes = static_cast<s32>(message.size());
     }
@@ -2362,6 +2561,10 @@ std::pair<s32, Errno> BSD::SendImpl(s32 fd, u32 flags, std::span<const u8> messa
         if (Kernel::KEvent* deferral_event = GetBsdDeferralEvent()) {
             deferral_event->Signal();
         }
+    }
+    if (!descriptor.is_connection_based) {
+        LogPiaStun(system.GetApplicationProcessProgramID(), fd, "send", message, sent_bytes,
+                   static_cast<int>(err));
     }
     return Translate(std::make_pair(sent_bytes, err));
 }
@@ -2423,7 +2626,28 @@ std::pair<s32, Errno> BSD::SendToImpl(s32 fd, u32 flags, std::span<const u8> mes
         }
     }
 
-    return Translate(file_descriptors[fd]->socket->SendTo(flags, message, p_addr_in));
+    const bool datagram_dontwait = descriptor.type == Network::Type::DGRAM &&
+                                   (flags & Network::FLAG_MSG_DONTWAIT) != 0;
+    const bool temporary_nonblock = datagram_dontwait &&
+                                    (descriptor.flags & Network::FLAG_O_NONBLOCK) == 0;
+    if (datagram_dontwait) {
+        flags &= ~Network::FLAG_MSG_DONTWAIT;
+    }
+    if (temporary_nonblock) {
+        const auto error = descriptor.socket->SetNonBlock(true);
+        if (error != Network::Errno::SUCCESS) {
+            return {-1, Translate(error)};
+        }
+    }
+    const auto result = descriptor.socket->SendTo(flags, message, p_addr_in);
+    if (temporary_nonblock) {
+        descriptor.socket->SetNonBlock(false);
+    }
+    if (!descriptor.is_connection_based) {
+        LogPiaStun(system.GetApplicationProcessProgramID(), fd, "sendto", message, result.first,
+                   static_cast<int>(result.second));
+    }
+    return Translate(result);
 }
 
 Errno BSD::CloseImpl(s32 fd) {
@@ -2715,6 +2939,7 @@ void BSD::SendMMsg(HLERequestContext& ctx) {
     // one-way A-in/B-out split -- matches Ryujinx-Online reading and writing the exact same
     // ReceiveBuff[0] region). ctx.ReadBuffer() only ever looks at A/X descriptors and silently
     // returned empty for this call; read B's raw guest memory directly instead.
+    const bool diagnostic_udp = file_descriptors[fd]->type == Network::Type::DGRAM;
     std::vector<u8> raw_buffer;
     if (!ctx.BufferDescriptorB().empty() && ctx.BufferDescriptorB()[0].Size() > 0) {
         raw_buffer.resize(ctx.BufferDescriptorB()[0].Size());
@@ -2748,7 +2973,15 @@ void BSD::SendMMsg(HLERequestContext& ctx) {
             LOG_INFO(Service, "[Online][SCHED-WATCH] SendMMsg on thread id={} prio={}",
                      cur ? cur->GetThreadId() : 0, cur ? cur->GetPriority() : -1);
         }
-        auto [sent, send_errno] = SendImpl(fd, flags | msg.flags, concatenated);
+        const auto& descriptor = *file_descriptors[fd];
+        const bool unconnected_udp = descriptor.type == Network::Type::DGRAM && !descriptor.connected;
+        if (unconnected_udp && !IsGuestIPv4SockAddr(msg.name)) {
+            last_errno = Errno::INVAL;
+            break;
+        }
+        auto [sent, send_errno] = unconnected_udp
+                                      ? SendToImpl(fd, flags | msg.flags, concatenated, msg.name)
+                                      : SendImpl(fd, flags | msg.flags, concatenated);
         if (send_errno != Errno::SUCCESS) {
             last_errno = send_errno;
             // A message already sent stays sent -- only stop processing further ones, same
@@ -2765,8 +2998,13 @@ void BSD::SendMMsg(HLERequestContext& ctx) {
 
     IPC::ResponseBuilder rb{ctx, 4};
     rb.Push(ResultSuccess);
-    rb.Push<s32>(last_errno == Errno::SUCCESS ? processed : -1);
-    rb.PushEnum(last_errno);
+    if (diagnostic_udp && PiaDiagnosticAllowed(system.GetApplicationProcessProgramID(), PiaDiagnosticKind::Batch)) {
+        LOG_INFO(Service, "[PIA] SendMMsg fd={} vlen={} processed={} errno={}",
+                 fd, vlen, processed, static_cast<int>(last_errno));
+    }
+    const auto [result, error] = PiaSocket::MessageBatchResult(processed, last_errno, Errno::SUCCESS);
+    rb.Push<s32>(result);
+    rb.PushEnum(error);
 }
 
 void BSD::RecvMMsg(HLERequestContext& ctx) {
@@ -2799,6 +3037,7 @@ void BSD::RecvMMsg(HLERequestContext& ctx) {
         return;
     }
 
+    const bool diagnostic_udp = file_descriptors[fd]->type == Network::Type::DGRAM;
     std::vector<u8> raw_buffer;
     if (!ctx.BufferDescriptorB().empty() && ctx.BufferDescriptorB()[0].Size() > 0) {
         raw_buffer.resize(ctx.BufferDescriptorB()[0].Size());
@@ -2875,8 +3114,13 @@ void BSD::RecvMMsg(HLERequestContext& ctx) {
 
     IPC::ResponseBuilder rb{ctx, 4};
     rb.Push(ResultSuccess);
-    rb.Push<s32>(last_errno == Errno::SUCCESS ? processed : -1);
-    rb.PushEnum(last_errno);
+    const auto [result, error] = PiaSocket::MessageBatchResult(processed, last_errno, Errno::SUCCESS);
+    if (diagnostic_udp && PiaDiagnosticAllowed(system.GetApplicationProcessProgramID(), PiaDiagnosticKind::Batch)) {
+        LOG_INFO(Service, "[PIA] RecvMMsg fd={} vlen={} processed={} last_errno={} result={} errno={}",
+                 fd, vlen, processed, static_cast<int>(last_errno), result, static_cast<int>(error));
+    }
+    rb.Push<s32>(result);
+    rb.PushEnum(error);
 }
 
 static std::vector<u8> BuildInterfaceList() {

@@ -117,6 +117,14 @@ jobs:
           ./build/tests/pseudo_device_id_tests.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: PIA socket compatibility tests
+        shell: pwsh
+        run: |
+          cmake --build build --target pia_socket_compat_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./build/tests/pia_socket_compat_tests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Build
         run: cmake --build build --parallel -- -k 0
 

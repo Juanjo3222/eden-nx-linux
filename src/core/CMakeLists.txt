@@ -1315,6 +1315,15 @@ if(WIN32)
     target_link_libraries(pseudo_device_id_tests PRIVATE ws2_32 crypt32)
 endif()
 
+add_executable(pia_socket_compat_tests EXCLUDE_FROM_ALL
+    ${PROJECT_SOURCE_DIR}/tools/tests/pia_socket_compat_test.cpp)
+set_target_properties(pia_socket_compat_tests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+target_include_directories(pia_socket_compat_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+if(WIN32)
+    target_link_libraries(pia_socket_compat_tests PRIVATE ws2_32)
+endif()
+
 # TODO
 
 # elseif (APPLE)
