@@ -17,14 +17,14 @@ namespace OnlineFirewall {
 namespace {
 
 // The executable path as a PowerShell single-quoted literal.
-QString QuotedExe() {
+[[maybe_unused]] QString QuotedExe() {
     QString exe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
     exe.replace(QStringLiteral("'"), QStringLiteral("''"));
     return QStringLiteral("'%1'").arg(exe);
 }
 
 // -EncodedCommand takes base64 of UTF-16LE, which sidesteps every quoting rule.
-QString Encode(const QString& script) {
+[[maybe_unused]] QString Encode(const QString& script) {
     const QByteArray utf16(reinterpret_cast<const char*>(script.utf16()),
                            static_cast<int>(script.size() * 2));
     return QString::fromLatin1(utf16.toBase64());
