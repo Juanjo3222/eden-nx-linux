@@ -3,12 +3,30 @@
 
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
 #include <utility>
 
 namespace Service::Sockets::PiaSocket {
+
+// Separate buckets prevent a busy sender, receiver, or STUN burst from consuming
+// every diagnostic slot. The caller resets the budget on its fixed time window.
+enum class DiagnosticKind { Control, Stun, Batch, UdpSend, UdpReceive, UdpError };
+
+struct DiagnosticBudget {
+    std::array<unsigned, 6> counts{};
+    constexpr bool Take(DiagnosticKind kind) {
+        constexpr std::array<unsigned, 6> limits{64, 256, 64, 32, 32, 16};
+        const auto index = static_cast<std::size_t>(kind);
+        if (counts[index] >= limits[index]) {
+            return false;
+        }
+        ++counts[index];
+        return true;
+    }
+};
 
 inline constexpr std::uint32_t GuestIpLevel = 0;
 inline constexpr std::uint32_t GuestIpTtlOption = 4; // BSD IP_TTL, not the host's option value.

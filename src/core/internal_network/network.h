@@ -51,6 +51,17 @@ enum class Errno {
     ADDRINUSE,
     MSGSIZE,
     INPROGRESS,
+    AFNOSUPPORT,
+    PROTONOSUPPORT,
+    PROTOTYPE,
+    SOCKTNOSUPPORT,
+    OPNOTSUPP,
+    ADDRNOTAVAIL,
+    ACCESS,
+    NOMEM,
+    NOBUFS,
+    DESTADDRREQ,
+    NOPROTOOPT,
     OTHER,
 };
 
@@ -124,6 +135,8 @@ std::optional<IPv4Address> GetHostIPv4Address();
 
 std::string IPv4AddressToString(IPv4Address ip_addr);
 std::string IPv4AddressToRedactedString(IPv4Address ip_addr);
+std::string IPv6AddressToString(IPv6Address ip_addr);
+bool TryParseIPv6Literal(const std::string& host, IPv6Address& out);
 
 // [Online] See the definition comment in network.cpp. true and fills `out` if `host` is a
 // literal dotted-quad IPv4 address; false (out untouched) for anything else, including a
@@ -132,8 +145,19 @@ bool TryParseIPv4Literal(const std::string& host, IPv4Address& out);
 
 u32 IPv4AddressToInteger(IPv4Address ip_addr);
 
-// named to avoid name collision with Windows macro
+// Portable resolver flags (translated to the host's values in network.cpp).
+constexpr u32 ADDRINFO_PASSIVE = 1;
+constexpr u32 ADDRINFO_CANONNAME = 2;
+constexpr u32 ADDRINFO_NUMERICHOST = 4;
+constexpr u32 ADDRINFO_NUMERICSERV = 8;
+constexpr u32 ADDRINFO_V4MAPPED = 16;
+constexpr u32 ADDRINFO_ALL = 32;
+constexpr u32 ADDRINFO_ADDRCONFIG = 64;
+
+// Keep older IPv4-only callers unchanged; dual-family callers explicitly pass Unspecified.
 Common::Expected<std::vector<AddrInfo>, GetAddrInfoError> GetAddressInfo(
-    const std::string& host, const std::optional<std::string>& service);
+    const std::string& host, const std::optional<std::string>& service,
+    Domain family = Domain::INET, Type type = Type::Unspecified,
+    Protocol protocol = Protocol::Unspecified, u32 flags = 0);
 
 } // namespace Network

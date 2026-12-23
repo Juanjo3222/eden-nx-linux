@@ -7,6 +7,7 @@
 #include <iostream>
 #ifndef _WIN32
 #include <fcntl.h>
+#include <sys/select.h>
 #include <cerrno>
 #include <unistd.h>
 #endif
@@ -50,6 +51,29 @@ bool TestStunMetadata() {
     packet[3] = 0;
     packet[5] = 0;
     return !ReadStunHeader(packet);
+}
+
+bool TestDiagnosticBudget() {
+    DiagnosticBudget budget;
+    for (unsigned i = 0; i < 32; ++i) {
+        if (!budget.Take(DiagnosticKind::UdpSend) || !budget.Take(DiagnosticKind::UdpReceive)) {
+            return false;
+        }
+    }
+    if (budget.Take(DiagnosticKind::UdpSend) || budget.Take(DiagnosticKind::UdpReceive)) {
+        return false;
+    }
+    for (unsigned i = 0; i < 16; ++i) {
+        if (!budget.Take(DiagnosticKind::UdpError)) {
+            return false;
+        }
+    }
+    if (budget.Take(DiagnosticKind::UdpError) || !budget.Take(DiagnosticKind::Stun)) {
+        return false;
+    }
+    budget = {};
+    return budget.Take(DiagnosticKind::UdpSend) && budget.Take(DiagnosticKind::UdpReceive) &&
+           budget.Take(DiagnosticKind::UdpError);
 }
 
 bool TestNativeUdpPeekAndPartialReceive() {
@@ -133,7 +157,7 @@ bool TestNativeTtl() {
 } // namespace
 
 int main() {
-    if (!TestPartialReceive() || !TestStunMetadata() || !TestNativeTtl() || !TestNativeUdpPeekAndPartialReceive()) {
+    if (!TestPartialReceive() || !TestStunMetadata() || !TestDiagnosticBudget() || !TestNativeTtl() || !TestNativeUdpPeekAndPartialReceive()) {
         std::cerr << "PIA socket compatibility regression failed\n";
         return EXIT_FAILURE;
     }

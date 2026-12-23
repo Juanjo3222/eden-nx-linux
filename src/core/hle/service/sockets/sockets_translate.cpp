@@ -47,9 +47,24 @@ Errno Translate(Network::Errno value) {
         return Errno::ISCONN;
     case Network::Errno::ALREADY:
         return Errno::ALREADY;
+    case Network::Errno::HOSTUNREACH: return Errno::HOSTUNREACH;
+    case Network::Errno::NETDOWN: return Errno::NETDOWN;
+    case Network::Errno::NETUNREACH: return Errno::NETUNREACH;
+    case Network::Errno::MSGSIZE: return Errno::MSGSIZE;
+    case Network::Errno::AFNOSUPPORT: return Errno::AFNOSUPPORT;
+    case Network::Errno::PROTONOSUPPORT: return Errno::PROTONOSUPPORT;
+    case Network::Errno::OPNOTSUPP: return Errno::OPNOTSUPP;
+    case Network::Errno::ADDRNOTAVAIL: return Errno::ADDRNOTAVAIL;
+    case Network::Errno::ACCESS: return Errno::ACCESS;
+    case Network::Errno::NOMEM: return Errno::NOMEM;
+    case Network::Errno::DESTADDRREQ: return Errno::DESTADDRREQ;
+    case Network::Errno::NOPROTOOPT: return Errno::NOPROTOOPT;
+    case Network::Errno::PROTOTYPE: return Errno::PROTOTYPE;
+    case Network::Errno::SOCKTNOSUPPORT: return Errno::SOCKTNOSUPPORT;
+    case Network::Errno::NOBUFS: return Errno::NOBUFS;
     default:
-        UNIMPLEMENTED_MSG("Unimplemented errno={}", value);
-        return Errno::SUCCESS;
+        LOG_WARNING(Service, "Unmapped socket error={}", value);
+        return Errno::IO;
     }
 }
 
@@ -141,6 +156,8 @@ Network::Domain Translate(Domain domain) {
         return Network::Domain::Unspecified;
     case Domain::INET:
         return Network::Domain::INET;
+    case Domain::INET6:
+        return Network::Domain::INET6;
     default:
         UNIMPLEMENTED_MSG("Unimplemented domain={}", domain);
         return {};
@@ -153,6 +170,8 @@ Domain Translate(Network::Domain domain) {
         return Domain::Unspecified;
     case Network::Domain::INET:
         return Domain::INET;
+    case Network::Domain::INET6:
+        return Domain::INET6;
     default:
         UNIMPLEMENTED_MSG("Unimplemented domain={}", domain);
         return {};
@@ -368,25 +387,6 @@ PollEvents Translate(Network::PollEvents flags) {
 
     UNIMPLEMENTED_IF_MSG((u16)flags != 0, "Unimplemented flags={}", (u16)flags);
     return result;
-}
-
-Network::SockAddrIn Translate(SockAddrIn value) {
-    // All lengths are valid, from [0 upto 256]
-    return {
-        .family = Translate(Domain(value.family)),
-        .ip = value.ip,
-        .portno = static_cast<u16>(value.portno >> 8 | value.portno << 8),
-    };
-}
-
-SockAddrIn Translate(Network::SockAddrIn value) {
-    return {
-        .len = 16,
-        .family = static_cast<u8>(Translate(value.family)),
-        .portno = static_cast<u16>(value.portno >> 8 | value.portno << 8),
-        .ip = value.ip,
-        .zeroes = {},
-    };
 }
 
 Network::ShutdownHow Translate(ShutdownHow how) {

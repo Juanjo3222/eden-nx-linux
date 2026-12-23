@@ -125,6 +125,31 @@ jobs:
           ./build/tests/pia_socket_compat_tests.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Test BSD guest address ABI
+        shell: pwsh
+        run: |
+          cmake --build build --target bsd_address_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./build/tests/bsd_address_tests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test DNS resolver wire ABI
+        shell: pwsh
+        run: |
+          cmake --build build --target dns_wire_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./build/tests/dns_wire_tests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test native IPv4 and IPv6 sockets
+        shell: pwsh
+        run: |
+          cmake --build build --target native_socket_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PATH = "$PWD/build/bin;$env:PATH"
+          ./build/tests/native_socket_tests.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Build
         run: cmake --build build --parallel -- -k 0
 

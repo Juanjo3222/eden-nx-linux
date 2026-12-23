@@ -36,6 +36,7 @@
 #include "core/hle/kernel/svc/online_deadline_watch.h"
 #include "core/hle/service/ipc_helpers.h"
 #include "core/hle/service/sockets/bsd.h"
+#include "core/hle/service/sockets/bsd_address.h"
 #include "core/hle/service/sockets/online_uch.h"
 #include "core/hle/service/sockets/pia_socket_compat.h"
 #include "core/hle/service/sockets/sfdnsres.h"
@@ -57,7 +58,7 @@ namespace Service::Sockets {
 namespace {
 
 // Bounded metadata-only logging for real Splatoon 3 network diagnostics.
-enum class PiaDiagnosticKind { Control, Stun, Batch };
+using PiaDiagnosticKind = PiaSocket::DiagnosticKind;
 
 bool PiaDiagnosticAllowed(u64 program_id, PiaDiagnosticKind kind = PiaDiagnosticKind::Control) {
     if (program_id != Online::NplnVersionPolicy::Splatoon3TitleId) {
@@ -65,31 +66,39 @@ bool PiaDiagnosticAllowed(u64 program_id, PiaDiagnosticKind kind = PiaDiagnostic
     }
     static std::mutex mutex;
     static auto window = std::chrono::steady_clock::now();
-    static std::array<unsigned, 3> counts{};
+    static PiaSocket::DiagnosticBudget budget;
     std::lock_guard lock(mutex);
     const auto now = std::chrono::steady_clock::now();
     if (now - window >= std::chrono::seconds{10}) {
         window = now;
-        counts.fill(0);
+        budget = {};
     }
-    auto& count = counts[static_cast<size_t>(kind)];
-    const unsigned limit = kind == PiaDiagnosticKind::Stun ? 256 : 64;
-    if (count >= limit) {
-        return false;
-    }
-    ++count;
-    return true;
+    return budget.Take(kind);
 }
 
-void LogPiaStun(u64 program_id, s32 fd, const char* direction, std::span<const u8> data,
-                s32 result, int error) {
-    if (program_id != Online::NplnVersionPolicy::Splatoon3TitleId) {
+void LogPiaDatagram(u64 program_id, s32 fd, Network::Domain family, bool receiving,
+                    const char* direction, std::span<const u8> data, s32 result, Errno error) {
+    if (program_id != Online::NplnVersionPolicy::Splatoon3TitleId ||
+        (receiving && error == Errno::AGAIN)) {
         return;
     }
+    const auto guest_family = static_cast<u32>(Translate(family));
     const auto header = PiaSocket::ReadStunHeader(data);
-    if (header && PiaDiagnosticAllowed(program_id, PiaDiagnosticKind::Stun)) {
-        LOG_INFO(Service, "[PIA] UDP {} fd={} len={} method={} class={} result={} errno={}",
-                 direction, fd, data.size(), header->method, header->message_class, result, error);
+    if (header) {
+        if (PiaDiagnosticAllowed(program_id, PiaDiagnosticKind::Stun)) {
+            LOG_INFO(Service, "[PIA] UDP {} fd={} len={} method={} class={} result={} errno={} family={}",
+                     direction, fd, data.size(), header->method, header->message_class,
+                     result, static_cast<int>(error), guest_family);
+        }
+        return;
+    }
+
+    const auto kind = error != Errno::SUCCESS ? PiaDiagnosticKind::UdpError
+                      : receiving           ? PiaDiagnosticKind::UdpReceive
+                                            : PiaDiagnosticKind::UdpSend;
+    if (PiaDiagnosticAllowed(program_id, kind)) {
+        LOG_INFO(Service, "[PIA] UDP data {} fd={} family={} len={} result={} errno={}",
+                 direction, fd, guest_family, data.size(), result, static_cast<int>(error));
     }
 }
 
@@ -348,25 +357,10 @@ static bool TryInjectTlsSni(std::span<const u8> input, const std::string& host_n
     return true;
 }
 
-// Size of a guest sockaddr_in on the wire. Eden's SockAddrIn struct is padded to 0x100 bytes, so
-// sizeof(SockAddrIn) must not be used to size an address buffer handed back to the guest.
-constexpr std::size_t GuestSockAddrInSize = 16;
 
 // Queued from an earlier send's ICMP error, not from this receive.
 bool IsTransientDatagramError(Errno bsd_errno) {
     return bsd_errno == Errno::CONNREFUSED || bsd_errno == Errno::CONNRESET;
-}
-
-bool IsConnectionBased(Type type) {
-    switch (type) {
-    case Type::STREAM:
-        return true;
-    case Type::DGRAM:
-        return false;
-    default:
-        UNIMPLEMENTED_MSG("Unimplemented type={}", type);
-        return false;
-    }
 }
 
 template <typename T>
@@ -403,8 +397,11 @@ void BSD::AcceptWork::Execute(BSD* bsd) {
 }
 
 void BSD::AcceptWork::Response(HLERequestContext& ctx) {
-    if (write_buffer.size() > 0) {
-        ctx.WriteBuffer(write_buffer);
+    const auto copy_size = ctx.CanWriteBuffer(0)
+                               ? (std::min)(write_buffer.size(), ctx.GetWriteBufferSize())
+                               : size_t{0};
+    if (copy_size != 0) {
+        ctx.WriteBuffer(std::span{write_buffer}.first(copy_size));
     }
 
     IPC::ResponseBuilder rb{ctx, 5};
@@ -444,8 +441,11 @@ void BSD::RecvFromWork::Execute(BSD* bsd) {
 
 void BSD::RecvFromWork::Response(HLERequestContext& ctx) {
     ctx.WriteBuffer(message, 0);
-    if (!addr.empty()) {
-        ctx.WriteBuffer(addr, 1);
+    const auto copy_size = ctx.CanWriteBuffer(1)
+                               ? (std::min)(addr.size(), ctx.GetWriteBufferSize(1))
+                               : size_t{0};
+    if (copy_size != 0) {
+        ctx.WriteBuffer(std::span{addr}.first(copy_size), 1);
     }
 
     IPC::ResponseBuilder rb{ctx, 5};
@@ -745,7 +745,7 @@ void BSD::Accept(HLERequestContext& ctx) {
 
     ExecuteWork(ctx, AcceptWork{
                          .fd = fd,
-                         .write_buffer = std::vector<u8>(ctx.GetWriteBufferSize()),
+                         .write_buffer = std::vector<u8>(ctx.CanWriteBuffer(0) ? ctx.GetWriteBufferSize() : 0),
                      });
 }
 
@@ -778,7 +778,12 @@ void BSD::GetPeerName(HLERequestContext& ctx) {
     std::vector<u8> write_buffer(ctx.GetWriteBufferSize());
     const Errno bsd_errno = GetPeerNameImpl(fd, write_buffer);
 
-    ctx.WriteBuffer(write_buffer);
+    const auto copy_size = ctx.CanWriteBuffer(0)
+                               ? (std::min)(write_buffer.size(), ctx.GetWriteBufferSize())
+                               : size_t{0};
+    if (copy_size != 0) {
+        ctx.WriteBuffer(std::span{write_buffer}.first(copy_size));
+    }
 
     IPC::ResponseBuilder rb{ctx, 5};
     rb.Push(ResultSuccess);
@@ -796,7 +801,12 @@ void BSD::GetSockName(HLERequestContext& ctx) {
     std::vector<u8> write_buffer(ctx.GetWriteBufferSize());
     const Errno bsd_errno = GetSockNameImpl(fd, write_buffer);
 
-    ctx.WriteBuffer(write_buffer);
+    const auto copy_size = ctx.CanWriteBuffer(0)
+                               ? (std::min)(write_buffer.size(), ctx.GetWriteBufferSize())
+                               : size_t{0};
+    if (copy_size != 0) {
+        ctx.WriteBuffer(std::span{write_buffer}.first(copy_size));
+    }
 
     IPC::ResponseBuilder rb{ctx, 5};
     rb.Push(ResultSuccess);
@@ -913,14 +923,15 @@ void BSD::RecvFrom(HLERequestContext& ctx) {
     const s32 fd = rp.Pop<s32>();
     const u32 flags = rp.Pop<u32>();
 
+    const size_t address_capacity = ctx.CanWriteBuffer(1) ? ctx.GetWriteBufferSize(1) : 0;
     LOG_DEBUG(Service, "called. fd={} flags=0x{:x} len={} addrlen={}", fd, flags,
-              ctx.GetWriteBufferSize(0), ctx.GetWriteBufferSize(1));
+              ctx.GetWriteBufferSize(0), address_capacity);
 
     ExecuteWork(ctx, RecvFromWork{
                          .fd = fd,
                          .flags = flags,
                          .message = std::vector<u8>(ctx.GetWriteBufferSize(0)),
-                         .addr = std::vector<u8>(ctx.GetWriteBufferSize(1)),
+                         .addr = std::vector<u8>(address_capacity),
                      });
 }
 
@@ -944,14 +955,15 @@ void BSD::SendTo(HLERequestContext& ctx) {
     const s32 fd = rp.Pop<s32>();
     const u32 flags = rp.Pop<u32>();
 
+    const auto address = ctx.CanReadBuffer(1) ? ctx.ReadBuffer(1) : std::span<const u8>{};
     LOG_DEBUG(Service, "called. fd={} flags=0x{} len={} addrlen={}", fd, flags,
-              ctx.GetReadBufferSize(0), ctx.GetReadBufferSize(1));
+              ctx.GetReadBufferSize(0), address.size());
 
     ExecuteWork(ctx, SendToWork{
                          .fd = fd,
                          .flags = flags,
                          .message = ctx.ReadBuffer(0),
-                         .addr = ctx.ReadBuffer(1),
+                         .addr = address,
                      });
 }
 
@@ -1241,15 +1253,42 @@ void BSD::ExecuteWork(HLERequestContext& ctx, Work work) {
 
 std::pair<s32, Errno> BSD::SocketImpl(Domain domain, Type type, Protocol protocol) {
 
-    if (type == Type::SEQPACKET) {
-        UNIMPLEMENTED_MSG("SOCK_SEQPACKET errno management");
-    } else if (type == Type::RAW && (domain != Domain::INET || protocol != Protocol::ICMP)) {
-        UNIMPLEMENTED_MSG("SOCK_RAW errno management");
+    constexpr u32 guest_nonblock = 0x20000000;
+    constexpr u32 guest_cloexec = 0x10000000;
+    const bool nonblocking = (static_cast<u32>(type) & guest_nonblock) != 0;
+    type = static_cast<Type>(static_cast<u32>(type) & ~(guest_nonblock | guest_cloexec));
+    if (domain != Domain::INET && domain != Domain::INET6) {
+        return {-1, Errno::AFNOSUPPORT};
     }
-
-    [[maybe_unused]] const bool unk_flag = (static_cast<u32>(type) & 0x20000000) != 0;
-    UNIMPLEMENTED_IF_MSG(unk_flag, "Unknown flag in type");
-    type = static_cast<Type>(static_cast<u32>(type) & ~0x20000000);
+    if (type != Type::STREAM && type != Type::DGRAM && type != Type::RAW) {
+        return {-1, Errno::SOCKTNOSUPPORT};
+    }
+    const auto guest_protocol = protocol;
+    if (protocol == Protocol::IP) {
+        if (type == Type::STREAM) {
+            protocol = Protocol::TCP;
+        } else if (type == Type::DGRAM) {
+            protocol = Protocol::UDP;
+        }
+    }
+    if (type == Type::RAW &&
+        !((domain == Domain::INET && protocol == Protocol::ICMP) ||
+          (domain == Domain::INET6 && protocol == Protocol::ICMPV6))) {
+        return {-1, Errno::OPNOTSUPP};
+    }
+    const auto network_protocol = Translate(protocol);
+    if (network_protocol == Network::Protocol::Unspecified) {
+        return {-1, Errno::PROTONOSUPPORT};
+    }
+    if (Settings::values.airplane_mode.GetValue() && type == Type::STREAM) {
+        return {-1, Errno::NOTCONN};
+    }
+    auto room_member = Network::GetRoomMember().lock();
+    const bool is_host_socket = !(room_member && room_member->IsConnected());
+    if (!is_host_socket && domain == Domain::INET6) {
+        // The existing multiplayer/LDN proxy has an IPv4-only wire format.
+        return {-1, Errno::AFNOSUPPORT};
+    }
 
     const s32 fd = FindFreeFileDescriptorHandle();
     if (fd < 0) {
@@ -1257,29 +1296,28 @@ std::pair<s32, Errno> BSD::SocketImpl(Domain domain, Type type, Protocol protoco
         return {-1, Errno::MFILE};
     }
 
-    file_descriptors[fd] = FileDescriptor{};
-    FileDescriptor& descriptor = *file_descriptors[fd];
-    // ENONMEM might be thrown here
-
-    LOG_INFO(Service, "New socket fd={}", fd);
-
-    auto room_member = Network::GetRoomMember().lock();
-    const bool is_host_socket = !(room_member && room_member->IsConnected());
+    FileDescriptor descriptor{};
     if (!is_host_socket) {
         descriptor.socket = std::make_shared<Network::ProxySocket>();
     } else {
         descriptor.socket = std::make_shared<Network::Socket>();
     }
-
     descriptor.domain = Translate(domain);
     descriptor.type = Translate(type);
-    descriptor.protocol = Translate(protocol);
-    descriptor.socket->Initialize(descriptor.domain, descriptor.type, descriptor.protocol);
-    descriptor.is_connection_based = IsConnectionBased(type);
-
-    if (Settings::values.airplane_mode.GetValue() && descriptor.is_connection_based) {
-        LOG_ERROR(Service, "Airplane mode is enabled, cannot create socket");
-        return {-1, Errno::NOTCONN};
+    // LDN serializes the original protocol enum; retain it for mixed-version peers.
+    descriptor.protocol = is_host_socket ? network_protocol : Translate(guest_protocol);
+    descriptor.is_connection_based = type == Type::STREAM;
+    const auto init_error =
+        descriptor.socket->Initialize(descriptor.domain, descriptor.type, descriptor.protocol);
+    if (init_error != Network::Errno::SUCCESS) {
+        return {-1, Translate(init_error)};
+    }
+    if (nonblocking) {
+        const auto error = descriptor.socket->SetNonBlock(true);
+        if (error != Network::Errno::SUCCESS) {
+            return {-1, Translate(error)};
+        }
+        descriptor.flags |= Network::FLAG_O_NONBLOCK;
     }
 
     // [Online] Only for real host sockets (not the LDN room proxy).
@@ -1297,6 +1335,8 @@ std::pair<s32, Errno> BSD::SocketImpl(Domain domain, Type type, Protocol protoco
         }
     }
 
+    file_descriptors[fd] = std::move(descriptor);
+    LOG_INFO(Service, "New socket fd={} family={}", fd, static_cast<u32>(domain));
     return {fd, Errno::SUCCESS};
 }
 
@@ -1708,8 +1748,9 @@ std::pair<s32, Errno> BSD::AcceptImpl(s32 fd, std::vector<u8>& write_buffer) {
 
     FileDescriptor& descriptor = *file_descriptors[fd];
     auto [result, bsd_errno] = descriptor.socket->Accept();
-    if (bsd_errno != Network::Errno::SUCCESS) {
-        return {-1, Translate(bsd_errno)};
+    if (bsd_errno != Network::Errno::SUCCESS || !result.socket) {
+        write_buffer.clear();
+        return {-1, bsd_errno != Network::Errno::SUCCESS ? Translate(bsd_errno) : Errno::OPNOTSUPP};
     }
 
     file_descriptors[new_fd] = FileDescriptor{};
@@ -1720,21 +1761,19 @@ std::pair<s32, Errno> BSD::AcceptImpl(s32 fd, std::vector<u8>& write_buffer) {
     new_descriptor.type = descriptor.type;
     new_descriptor.protocol = descriptor.protocol;
 
-    const SockAddrIn guest_addr_in = Translate(result.sockaddr_in);
-    PutValue(write_buffer, guest_addr_in);
+    if (!write_buffer.empty()) {
+        write_buffer = EncodeGuestAddress(result.sockaddr_in);
+    }
 
     return {new_fd, Errno::SUCCESS};
 }
 
 namespace {
-// [Online] A guest IPv4 sockaddr is 16 bytes on the wire (Eden's SockAddrIn struct is padded to
-// 0x100, so sizeof() can't be used for this check). A 28-byte buffer with family AF_INET6 is a
-// real sockaddr_in6 -- IPv6 sockets aren't supported, and misreading it as IPv4 used to corrupt
-// every field read below it. Titles that try IPv6 first and fall back to IPv4 on failure
-// (Splatoon 3's gRPC/NPLN stack does) need a clean EAFNOSUPPORT to take that fallback path.
-bool IsGuestIPv4SockAddr(std::span<const u8> addr) {
-    constexpr u8 guest_af_inet6 = 28;
-    return addr.size() >= GuestSockAddrInSize && addr[1] != guest_af_inet6;
+std::string RedactedSocketAddress(const Network::SockAddrIn& address) {
+    if (const auto ip = Network::IPv4FromAddress(address)) {
+        return Network::IPv4AddressToRedactedString(*ip);
+    }
+    return "<IPv6>";
 }
 } // Anonymous namespace
 
@@ -1742,20 +1781,19 @@ Errno BSD::BindImpl(s32 fd, std::span<const u8> addr) {
     if (!IsFileDescriptorValid(fd)) {
         return Errno::BADF;
     }
-    if (!IsGuestIPv4SockAddr(addr)) {
-        LOG_WARNING(Service,
-                    "Bind fd={} with unsupported address (size={}), returning EAFNOSUPPORT", fd,
-                    addr.size());
-        return Errno::AFNOSUPPORT;
-    }
-    auto addr_in = GetValue<SockAddrIn>(addr);
-
-    LOG_INFO(Service, "Bind fd={} to {}:{}", fd, Network::IPv4AddressToRedactedString(addr_in.ip),
-             addr_in.portno);
-
     FileDescriptor& descriptor = *file_descriptors[fd];
-    if (descriptor.type == Network::Type::DGRAM && addr_in.portno > 0) {
-        auto [parked, queued] = TakeParkedUdpSocket(addr_in.portno);
+    const auto [addr_in, error] = DecodeGuestAddress(addr, descriptor.domain);
+    if (error != Errno::SUCCESS) {
+        return error;
+    }
+    LOG_INFO(Service, "Bind fd={} to {}:{}", fd, RedactedSocketAddress(addr_in), addr_in.portno);
+
+    // Parking preserves the old IPv4-specific NAT behavior. Do not share parked
+    // handles across address families or IPv6-only options.
+    const u16 parked_port = Common::swap16(addr_in.portno);
+    if (descriptor.domain == Network::Domain::INET &&
+        descriptor.type == Network::Type::DGRAM && parked_port > 0) {
+        auto [parked, queued] = TakeParkedUdpSocket(parked_port);
         if (parked && system.GetApplicationProcessProgramID() == Online::NplnVersionPolicy::Splatoon3TitleId) {
             const auto [ttl, ttl_error] = descriptor.socket->GetIpTtl();
             const auto [reuse, reuse_error] = descriptor.socket->GetReuseAddr();
@@ -1778,13 +1816,13 @@ Errno BSD::BindImpl(s32 fd, std::span<const u8> addr) {
         if (parked) {
             LOG_INFO(Service,
                      "[Online] Reusing parked UDP socket for port {} ({} buffered datagram(s))",
-                     addr_in.portno, queued.size());
+                     parked_port, queued.size());
             // Close the displaced socket, or every adopt leaks a host descriptor.
             if (descriptor.socket) {
                 descriptor.socket->Close();
             }
             descriptor.socket = std::move(parked);
-            descriptor.bound_port = addr_in.portno;
+            descriptor.bound_port = parked_port;
             // Datagrams the drain thread caught while this socket sat parked go first, so
             // RecvFrom serves them before anything read live off the socket from here on.
             {
@@ -1797,10 +1835,11 @@ Errno BSD::BindImpl(s32 fd, std::span<const u8> addr) {
         }
     }
 
-    const auto result = Translate(descriptor.socket->Bind(Translate(addr_in)));
-    if (result == Errno::SUCCESS && descriptor.type == Network::Type::DGRAM) {
+    const auto result = Translate(descriptor.socket->Bind(addr_in));
+    if (result == Errno::SUCCESS && descriptor.domain == Network::Domain::INET &&
+        descriptor.type == Network::Type::DGRAM) {
         // Only successfully bound sockets may be parked and adopted on a later bind.
-        descriptor.bound_port = addr_in.portno;
+        descriptor.bound_port = parked_port;
     }
     if (result != Errno::SUCCESS) {
         LOG_ERROR(Service, "Bind fd={} failed with errno={}", fd, static_cast<int>(result));
@@ -1836,16 +1875,12 @@ Errno BSD::ConnectImpl(s32 fd, std::span<const u8> addr) {
     if (!IsFileDescriptorValid(fd)) {
         return Errno::BADF;
     }
-    // [Online] See BindImpl: an IPv6 sockaddr needs the same clean rejection rather than a
-    // misparsed connect target.
-    if (!IsGuestIPv4SockAddr(addr)) {
-        LOG_WARNING(Service,
-                    "Connect fd={} with unsupported address (size={}), returning EAFNOSUPPORT",
-                    fd, addr.size());
-        return Errno::AFNOSUPPORT;
+    const auto& descriptor = *file_descriptors[fd];
+    auto [translated_addr, error] =
+        DecodeGuestAddress(addr, descriptor.domain, descriptor.type == Network::Type::DGRAM);
+    if (error != Errno::SUCCESS) {
+        return error;
     }
-    auto addr_in = GetValue<SockAddrIn>(addr);
-    auto translated_addr = Translate(addr_in);
 
     // [Online] Splatoon 3's gRPC stack loses the resolved address in its own connection
     // plumbing and calls connect() with a zeroed IP, keeping only the port it originally
@@ -1854,29 +1889,30 @@ Errno BSD::ConnectImpl(s32 fd, std::span<const u8> addr) {
     // misfire on a P2P socket targeting another console's port -- that port was never part of
     // a redirect, so the lookup below returns nothing and the address is left untouched.
     static constexpr std::array<u8, 4> zero_addr{0, 0, 0, 0};
-    if (addr_in.ip == zero_addr && translated_addr.portno != 0) {
+    if (Network::IPv4FromAddress(translated_addr) == zero_addr && translated_addr.portno != 0) {
         if (const auto recovered = GetLastIpForPort(translated_addr.portno)) {
             LOG_INFO(Service,
                      "[Online] Connect fd={} address was lost (zeroed), recovered {} for "
                      "port {} from an earlier redirected resolution",
                      fd, Network::IPv4AddressToRedactedString(*recovered),
                      translated_addr.portno);
-            translated_addr.ip = *recovered;
+            Network::SetAddressIPv4(translated_addr, *recovered);
         }
     }
 
     // Scarlet/Violet reach Gamesync on 7575 like Splatoon 3, sometimes by a literal (even zeroed)
     // session address with no DNS lookup. Send only their TCP sockets to the dedicated listener;
     // the guest still presents gamesync.npln.nintendo.net as its TLS SNI.
-    if (file_descriptors[fd]->type == Network::Type::STREAM &&
+    if (descriptor.type == Network::Type::STREAM &&
+        Network::IPv4FromAddress(translated_addr).has_value() &&
         translated_addr.portno == kPokemonGamesyncPort &&
         IsPokemonGamesyncTitle(system.GetApplicationProcessProgramID())) {
         if (const auto server = GetOnlineServerAddress()) {
-            if (translated_addr.ip == zero_addr) {
-                translated_addr.ip = *server;
+            if (Network::IPv4FromAddress(translated_addr) == zero_addr) {
+                Network::SetAddressIPv4(translated_addr, *server);
             }
             const u16 port = PokemonGamesyncDestinationPort();
-            if (port != 0 && translated_addr.ip == *server) {
+            if (port != 0 && Network::IPv4FromAddress(translated_addr) == *server) {
                 LOG_INFO(Service, "[Online] Scarlet/Violet Gamesync fd={} routed to port {}", fd,
                          port);
                 translated_addr.portno = port;
@@ -1885,11 +1921,11 @@ Errno BSD::ConnectImpl(s32 fd, std::span<const u8> addr) {
     }
 
     LOG_INFO(Service, "Connect fd={} to {}:{}", fd,
-             Network::IPv4AddressToRedactedString(addr_in.ip), translated_addr.portno);
+             RedactedSocketAddress(translated_addr), translated_addr.portno);
 
     const auto result = Translate(file_descriptors[fd]->socket->Connect(translated_addr));
     if (result == Errno::SUCCESS || result == Errno::INPROGRESS || result == Errno::ISCONN) {
-        file_descriptors[fd]->connected = true;
+        file_descriptors[fd]->connected = translated_addr.family != Network::Domain::Unspecified;
     }
     if (result == Errno::ISCONN) {
         // [Online] A guest polling its non-blocking connect() by calling connect() again waits
@@ -1907,35 +1943,31 @@ Errno BSD::ConnectImpl(s32 fd, std::span<const u8> addr) {
 
 Errno BSD::GetPeerNameImpl(s32 fd, std::vector<u8>& write_buffer) {
     if (!IsFileDescriptorValid(fd)) {
+        write_buffer.clear();
         return Errno::BADF;
     }
 
     const auto [addr_in, bsd_errno] = file_descriptors[fd]->socket->GetPeerName();
     if (bsd_errno != Network::Errno::SUCCESS) {
+        write_buffer.clear();
         return Translate(bsd_errno);
     }
-    const SockAddrIn guest_addrin = Translate(addr_in);
-
-    ASSERT(write_buffer.size() >= sizeof(guest_addrin));
-    write_buffer.resize(sizeof(guest_addrin));
-    PutValue(write_buffer, guest_addrin);
+    write_buffer = EncodeGuestAddress(addr_in);
     return Translate(bsd_errno);
 }
 
 Errno BSD::GetSockNameImpl(s32 fd, std::vector<u8>& write_buffer) {
     if (!IsFileDescriptorValid(fd)) {
+        write_buffer.clear();
         return Errno::BADF;
     }
 
     const auto [addr_in, bsd_errno] = file_descriptors[fd]->socket->GetSockName();
     if (bsd_errno != Network::Errno::SUCCESS) {
+        write_buffer.clear();
         return Translate(bsd_errno);
     }
-    const SockAddrIn guest_addrin = Translate(addr_in);
-
-    ASSERT(write_buffer.size() >= sizeof(guest_addrin));
-    write_buffer.resize(sizeof(guest_addrin));
-    PutValue(write_buffer, guest_addrin);
+    write_buffer = EncodeGuestAddress(addr_in);
     return Translate(bsd_errno);
 }
 
@@ -2006,12 +2038,42 @@ Errno BSD::GetSockOptImpl(s32 fd, u32 level, OptName optname, std::vector<u8>& o
         return Translate(error);
     }
 
+    if (level == static_cast<u32>(Protocol::IPV6)) {
+        if (file_descriptors[fd]->domain != Network::Domain::INET6) {
+            return Errno::NOPROTOOPT;
+        }
+        if (optval.size() < sizeof(u32)) {
+            return Errno::INVAL;
+        }
+        auto& socket = *file_descriptors[fd]->socket;
+        // FreeBSD/NX option numbers, not the host platform's constants.
+        s32 value{};
+        Network::Errno error{};
+        switch (static_cast<u32>(optname)) {
+        case 27: {
+            const auto [enabled, result] = socket.GetIpv6Only();
+            value = enabled ? 1 : 0;
+            error = result;
+            break;
+        }
+        case 4:
+            std::tie(value, error) = socket.GetIpv6UnicastHops();
+            break;
+        default:
+            return Errno::NOPROTOOPT;
+        }
+        if (error == Network::Errno::SUCCESS) {
+            optval.resize(sizeof(value));
+            PutValue(optval, value);
+        }
+        return Translate(error);
+    }
+
     if (level != static_cast<u32>(SocketLevel::SOCKET)) {
         // [Online] SetSockOptImpl already tolerates any level it doesn't specifically implement
-        // (returns SUCCESS, matching Ryujinx-Online's own generic tolerant fallback) -- this must
-        // do the same, or a title that sets an option at some other level (e.g. IPPROTO_IPV6 on a
-        // dual-stack socket) and reads it straight back to confirm sees a set-ok/get-fails
-        // mismatch. Echo back zeroed bytes of the requested size rather than failing outright.
+        // (returns SUCCESS, matching Ryujinx-Online's own generic tolerant fallback); retain
+        // this compatibility path for legacy non-IPv6 levels. Native IPv6 options above
+        // instead return real values or an explicit unsupported-option error.
         LOG_WARNING(Service, "(STUBBED) Unknown getsockopt level={}, echoing zeroed value", level);
         std::ranges::fill(optval, u8{0});
         return Errno::SUCCESS;
@@ -2136,6 +2198,22 @@ Errno BSD::SetSockOptImpl(s32 fd, u32 level, OptName optname, std::span<const u8
                      static_cast<int>(error), static_cast<int>(read_error));
         }
         return Translate(error);
+    }
+
+    if (level == static_cast<u32>(Protocol::IPV6)) {
+        if (file_descriptors[fd]->domain != Network::Domain::INET6) {
+            return Errno::NOPROTOOPT;
+        }
+        if (optval.size() != sizeof(u32)) {
+            return Errno::INVAL;
+        }
+        auto& socket = *file_descriptors[fd]->socket;
+        const auto value = GetValue<s32>(optval);
+        switch (static_cast<u32>(optname)) {
+        case 27: return Translate(socket.SetIpv6Only(value != 0));
+        case 4: return Translate(socket.SetIpv6UnicastHops(value));
+        default: return Errno::NOPROTOOPT;
+        }
     }
 
     if (level != static_cast<u32>(SocketLevel::SOCKET)) {
@@ -2362,9 +2440,10 @@ std::pair<s32, Errno> BSD::RecvImpl(s32 fd, u32 flags, std::vector<u8>& message)
         descriptor.socket->SetNonBlock(false);
     }
 
-    if (!descriptor.is_connection_based && ret > 0 && bsd_errno == Errno::SUCCESS) {
-        LogPiaStun(system.GetApplicationProcessProgramID(), fd, "recv",
-                   std::span<const u8>{message.data(), static_cast<size_t>(ret)}, ret, 0);
+    if (!descriptor.is_connection_based && descriptor.type == Network::Type::DGRAM) {
+        const size_t size = (std::min)(message.size(), static_cast<size_t>((std::max)(ret, 0)));
+        LogPiaDatagram(system.GetApplicationProcessProgramID(), fd, descriptor.domain, true,
+                       "recv", std::span<const u8>{message}.first(size), ret, bsd_errno);
     }
     return {ret, bsd_errno};
 }
@@ -2409,28 +2488,29 @@ std::pair<s32, Errno> BSD::RecvFromImpl(s32 fd, u32 flags, std::vector<u8>& mess
         std::copy_n(buffered_data.begin(), ret, message.begin());
 
         if (p_addr_in) {
-            if (addr.size() < GuestSockAddrInSize) {
-                addr.resize(GuestSockAddrInSize);
-            }
-            PutValue(addr, Translate(buffered_addr));
+            addr = EncodeGuestAddress(buffered_addr);
             LOG_DEBUG(Service, "RecvFrom fd={} <- {}:{} len={} (buffered) {}", fd,
-                      Network::IPv4AddressToRedactedString(buffered_addr.ip),
+                      RedactedSocketAddress(buffered_addr),
                       buffered_addr.portno, ret,
                       DescribePrudpLite(
                           std::span<const u8>{message.data(), static_cast<size_t>(ret)}));
         }
-        LogPiaStun(system.GetApplicationProcessProgramID(), fd, "recv-buffered",
-                   std::span<const u8>{message.data(), static_cast<size_t>(ret)}, ret, 0);
+        LogPiaDatagram(system.GetApplicationProcessProgramID(), fd, descriptor.domain, true,
+                       "recv-buffered", std::span<const u8>{message.data(), static_cast<size_t>(ret)},
+                       ret, Errno::SUCCESS);
         return {ret, Errno::SUCCESS};
     }
 
     // Apply flags
     using Network::FLAG_MSG_DONTWAIT;
     using Network::FLAG_O_NONBLOCK;
-    if ((flags & FLAG_MSG_DONTWAIT) != 0) {
-        flags &= ~FLAG_MSG_DONTWAIT;
-        if ((descriptor.flags & FLAG_O_NONBLOCK) == 0) {
-            descriptor.socket->SetNonBlock(true);
+    const bool temporary_nonblock =
+        (flags & FLAG_MSG_DONTWAIT) != 0 && (descriptor.flags & FLAG_O_NONBLOCK) == 0;
+    flags &= ~FLAG_MSG_DONTWAIT;
+    if (temporary_nonblock) {
+        const auto error = descriptor.socket->SetNonBlock(true);
+        if (error != Network::Errno::SUCCESS) {
+            return {-1, Translate(error)};
         }
     }
 
@@ -2452,8 +2532,8 @@ std::pair<s32, Errno> BSD::RecvFromImpl(s32 fd, u32 flags, std::vector<u8>& mess
                     static_cast<int>(bsd_errno));
     }
 
-    // Restore original state
-    if ((descriptor.flags & FLAG_O_NONBLOCK) == 0) {
+    // Restore original state only when it was temporarily changed.
+    if (temporary_nonblock) {
         descriptor.socket->SetNonBlock(false);
     }
 
@@ -2461,19 +2541,16 @@ std::pair<s32, Errno> BSD::RecvFromImpl(s32 fd, u32 flags, std::vector<u8>& mess
         if (ret < 0) {
             addr.clear();
         } else {
-            if (addr.size() < GuestSockAddrInSize) {
-                addr.resize(GuestSockAddrInSize);
-            }
-            const SockAddrIn result = Translate(addr_in);
-            PutValue(addr, result);
+            addr = EncodeGuestAddress(addr_in);
             LOG_DEBUG(Service, "RecvFrom fd={} <- {}:{} len={} {}", fd,
-                      Network::IPv4AddressToRedactedString(addr_in.ip), addr_in.portno, ret,
+                      RedactedSocketAddress(addr_in), addr_in.portno, ret,
                       DescribePrudpLite(std::span<const u8>{
                           message.data(), static_cast<size_t>((std::max)(ret, 0))}));
 
             // nncs reply is 4x u32 BE: [type][ext port][ext ip][server ip]. Remember the ext
             // ip so online_nat_rewrite.cpp can fix up ReplaceURL's stale station address.
-            if (ret == 16 && (addr_in.portno == 10025 || addr_in.portno == 10125)) {
+            if (Network::IPv4FromAddress(addr_in) && ret == 16 &&
+                (addr_in.portno == 10025 || addr_in.portno == 10125)) {
                 Common::OnlineNat::SetObservedExternalIp(
                     {message[8], message[9], message[10], message[11]});
                 // ...and the ext port, keyed by this socket's local port, so the station Pia
@@ -2498,9 +2575,10 @@ std::pair<s32, Errno> BSD::RecvFromImpl(s32 fd, u32 flags, std::vector<u8>& mess
         }
     }
 
-    if (!descriptor.is_connection_based && ret > 0 && bsd_errno == Errno::SUCCESS) {
-        LogPiaStun(system.GetApplicationProcessProgramID(), fd, "recvfrom",
-                   std::span<const u8>{message.data(), static_cast<size_t>(ret)}, ret, 0);
+    if (!descriptor.is_connection_based && descriptor.type == Network::Type::DGRAM) {
+        const size_t size = (std::min)(message.size(), static_cast<size_t>((std::max)(ret, 0)));
+        LogPiaDatagram(system.GetApplicationProcessProgramID(), fd, descriptor.domain, true,
+                       "recvfrom", std::span<const u8>{message}.first(size), ret, bsd_errno);
     }
     return {ret, bsd_errno};
 }
@@ -2519,8 +2597,8 @@ std::pair<s32, Errno> BSD::SendImpl(s32 fd, u32 flags, std::span<const u8> messa
         message[5] == 0x01) {
         descriptor.sni_injected = true;
         auto [peer_addr, err] = descriptor.socket->GetPeerName();
-        if (err == Network::Errno::SUCCESS) {
-            const std::string ip_str = Network::IPv4AddressToString(peer_addr.ip);
+        if (const auto ip = Network::IPv4FromAddress(peer_addr); err == Network::Errno::SUCCESS && ip) {
+            const std::string ip_str = Network::IPv4AddressToString(*ip);
             const std::string host = GetLastHostForIp(ip_str);
             if (!host.empty() && TryInjectTlsSni(message, host, injected_buf)) {
                 LOG_INFO(Service,
@@ -2562,9 +2640,9 @@ std::pair<s32, Errno> BSD::SendImpl(s32 fd, u32 flags, std::span<const u8> messa
             deferral_event->Signal();
         }
     }
-    if (!descriptor.is_connection_based) {
-        LogPiaStun(system.GetApplicationProcessProgramID(), fd, "send", message, sent_bytes,
-                   static_cast<int>(err));
+    if (!descriptor.is_connection_based && descriptor.type == Network::Type::DGRAM) {
+        LogPiaDatagram(system.GetApplicationProcessProgramID(), fd, descriptor.domain, false,
+                       "send", message, sent_bytes, Translate(err));
     }
     return Translate(std::make_pair(sent_bytes, err));
 }
@@ -2580,33 +2658,36 @@ std::pair<s32, Errno> BSD::SendToImpl(s32 fd, u32 flags, std::span<const u8> mes
     Network::SockAddrIn addr_in;
     Network::SockAddrIn* p_addr_in = nullptr;
     if (!addr.empty()) {
-        ASSERT(addr.size() >= GuestSockAddrInSize);
-        auto guest_addr_in = GetValue<SockAddrIn>(addr);
-        addr_in = Translate(guest_addr_in);
+        auto [decoded, error] = DecodeGuestAddress(addr, descriptor.domain);
+        if (error != Errno::SUCCESS) {
+            return {-1, error};
+        }
+        addr_in = decoded;
         p_addr_in = &addr_in;
 
         // Same lost-address case as ConnectImpl: recover only a port a redirect recorded, so a
         // datagram to an arbitrary peer port is never rewritten.
         static constexpr std::array<u8, 4> zero_addr{0, 0, 0, 0};
-        if (addr_in.ip == zero_addr) {
+        if (Network::IPv4FromAddress(addr_in) == zero_addr) {
             if (const auto recovered = GetLastIpForPort(addr_in.portno)) {
-                addr_in.ip = *recovered;
+                Network::SetAddressIPv4(addr_in, *recovered);
             }
         }
     }
 
     if (!descriptor.is_connection_based && p_addr_in) {
         LOG_DEBUG(Service, "SendTo fd={} -> {}:{} len={} {}", fd,
-                  Network::IPv4AddressToRedactedString(p_addr_in->ip), p_addr_in->portno,
+                  RedactedSocketAddress(*p_addr_in), p_addr_in->portno,
                   message.size(), DescribePrudpLite(message));
     }
 
     // Ultimate Chicken Horse: the NXU1 admission frame goes out first, from this same gameplay socket,
     // in front of the game's own connect request to the relay.
-    if (!descriptor.is_connection_based && p_addr_in) {
+    const auto destination_ipv4 = p_addr_in ? Network::IPv4FromAddress(*p_addr_in) : std::nullopt;
+    if (!descriptor.is_connection_based && destination_ipv4) {
         std::array<u8, OnlineUch::FrameSize> frame{};
         switch (OnlineUch::Bootstrap(system.GetApplicationProcessProgramID(), message,
-                                       p_addr_in->ip, p_addr_in->portno, frame)) {
+                                       *destination_ipv4, p_addr_in->portno, frame)) {
         case OnlineUch::BootstrapResult::NotApplicable:
             break;
         case OnlineUch::BootstrapResult::Refused:
@@ -2643,9 +2724,9 @@ std::pair<s32, Errno> BSD::SendToImpl(s32 fd, u32 flags, std::span<const u8> mes
     if (temporary_nonblock) {
         descriptor.socket->SetNonBlock(false);
     }
-    if (!descriptor.is_connection_based) {
-        LogPiaStun(system.GetApplicationProcessProgramID(), fd, "sendto", message, result.first,
-                   static_cast<int>(result.second));
+    if (!descriptor.is_connection_based && descriptor.type == Network::Type::DGRAM) {
+        LogPiaDatagram(system.GetApplicationProcessProgramID(), fd, descriptor.domain, false,
+                       "sendto", message, result.first, Translate(result.second));
     }
     return Translate(result);
 }
@@ -2753,7 +2834,7 @@ s32 BSD::FindFreeFileDescriptorHandle() noexcept {
 }
 
 bool BSD::IsFileDescriptorValid(s32 fd) const noexcept {
-    if (fd > static_cast<s32>(MAX_FD) || fd < 0) {
+    if (fd >= static_cast<s32>(MAX_FD) || fd < 0) {
         LOG_ERROR(Service, "Invalid file descriptor handle={}", fd);
         return false;
     }
@@ -2975,11 +3056,12 @@ void BSD::SendMMsg(HLERequestContext& ctx) {
         }
         const auto& descriptor = *file_descriptors[fd];
         const bool unconnected_udp = descriptor.type == Network::Type::DGRAM && !descriptor.connected;
-        if (unconnected_udp && !IsGuestIPv4SockAddr(msg.name)) {
-            last_errno = Errno::INVAL;
+        if (unconnected_udp && msg.name.empty()) {
+            last_errno = Errno::DESTADDRREQ;
             break;
         }
-        auto [sent, send_errno] = unconnected_udp
+        const bool has_destination = !descriptor.is_connection_based && !msg.name.empty();
+        auto [sent, send_errno] = has_destination
                                       ? SendToImpl(fd, flags | msg.flags, concatenated, msg.name)
                                       : SendImpl(fd, flags | msg.flags, concatenated);
         if (send_errno != Errno::SUCCESS) {
@@ -3075,9 +3157,9 @@ void BSD::RecvMMsg(HLERequestContext& ctx) {
         const FileDescriptor& descriptor = *file_descriptors[fd];
         s32 ret;
         Errno recv_errno;
-        if (!descriptor.is_connection_based && !descriptor.connected) {
-            // An unconnected datagram socket (WebRTC's ICE socket) needs recvfrom(): RecvImpl
-            // never reads one, and the sender must be reported in msg_name.
+        if (!descriptor.is_connection_based && (!descriptor.connected || !msg.name.empty())) {
+            // recvfrom provides a sender address for datagrams (e.g. ICE) when requested.
+            // RecvImpl only returns payload bytes.
             std::vector<u8> from;
             std::tie(ret, recv_errno) = RecvFromImpl(fd, flags | msg.flags, received, from);
             if (recv_errno == Errno::SUCCESS && !msg.name.empty()) {

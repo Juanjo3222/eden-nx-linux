@@ -17,6 +17,7 @@ namespace Network {
 enum class Domain : u8 {
     Unspecified, ///< Represents 0, used in getaddrinfo hints
     INET,        ///< Address family for IPv4
+    INET6,       ///< Address family for IPv6
 };
 
 /// Socket types
@@ -154,13 +155,50 @@ enum class ShutdownHow {
 
 /// Array of IPv4 address
 using IPv4Address = std::array<u8, 4>;
+using IPv6Address = std::array<u8, 16>;
 
-/// Cross-platform sockaddr structure
+/// Cross-platform Internet endpoint. Only the address matching family is meaningful.
+/// Port, flowinfo and scope_id are host-order; the address arrays are network-order bytes.
+/// Keep the original IPv4 aggregate fields first for existing callers and LDN serialization.
 struct SockAddrIn {
     Domain family;
     IPv4Address ip;
     u16 portno;
+    IPv6Address ipv6{};
+    u32 flowinfo{};
+    u32 scope_id{};
 };
+
+/// Return an IPv4 endpoint without inventing one for a native IPv6 address.
+constexpr std::optional<IPv4Address> IPv4FromAddress(const SockAddrIn& addr) {
+    if (addr.family == Domain::INET) {
+        return addr.ip;
+    }
+    if (addr.family == Domain::INET6 && addr.ipv6[10] == 0xff && addr.ipv6[11] == 0xff) {
+        for (size_t i = 0; i < 10; ++i) {
+            if (addr.ipv6[i] != 0) {
+                return std::nullopt;
+            }
+        }
+        return IPv4Address{addr.ipv6[12], addr.ipv6[13], addr.ipv6[14], addr.ipv6[15]};
+    }
+    return std::nullopt;
+}
+
+/// Replace an IPv4 or IPv4-mapped endpoint while preserving its address family.
+constexpr bool SetAddressIPv4(SockAddrIn& addr, const IPv4Address& ip) {
+    if (addr.family == Domain::INET) {
+        addr.ip = ip;
+        return true;
+    }
+    if (addr.family == Domain::INET6 && IPv4FromAddress(addr)) {
+        for (size_t i = 0; i < ip.size(); ++i) {
+            addr.ipv6[12 + i] = ip[i];
+        }
+        return true;
+    }
+    return false;
+}
 
 constexpr u32 FLAG_MSG_PEEK = 0x2;
 constexpr u32 FLAG_MSG_DONTWAIT = 0x80;

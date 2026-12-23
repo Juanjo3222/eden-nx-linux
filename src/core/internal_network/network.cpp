@@ -7,7 +7,9 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <cstddef>
 #include <limits>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -83,36 +85,6 @@ SOCKET GetInterruptSocket() {
     return interrupt_socket;
 }
 
-sockaddr TranslateFromSockAddrIn(SockAddrIn input) {
-    sockaddr_in result;
-
-#ifdef __unix__
-    result.sin_len = sizeof(result);
-#endif
-
-    switch (static_cast<Domain>(input.family)) {
-    case Domain::INET:
-        result.sin_family = AF_INET;
-        break;
-    default:
-        UNIMPLEMENTED_MSG("Unhandled sockaddr family={}", input.family);
-        result.sin_family = AF_INET;
-        break;
-    }
-
-    result.sin_port = htons(input.portno);
-
-    auto& ip = result.sin_addr.S_un.S_un_b;
-    ip.s_b1 = input.ip[0];
-    ip.s_b2 = input.ip[1];
-    ip.s_b3 = input.ip[2];
-    ip.s_b4 = input.ip[3];
-
-    sockaddr addr;
-    std::memcpy(&addr, &result, sizeof(addr));
-    return addr;
-}
-
 LINGER MakeLinger(bool enable, u32 linger_value) {
     ASSERT(linger_value <= (std::numeric_limits<u_short>::max)());
 
@@ -133,6 +105,28 @@ Errno TranslateNativeError(int e, CallType call_type = CallType::Other) {
         return Errno::SUCCESS;
     case WSAEBADF:
         return Errno::BADF;
+    case WSAENOTSOCK:
+        return Errno::BADF;
+    case WSAEAFNOSUPPORT:
+        return Errno::AFNOSUPPORT;
+    case WSAEPROTONOSUPPORT:
+        return Errno::PROTONOSUPPORT;
+    case WSAEPROTOTYPE:
+        return Errno::PROTOTYPE;
+    case WSAESOCKTNOSUPPORT:
+        return Errno::SOCKTNOSUPPORT;
+    case WSAEOPNOTSUPP:
+        return Errno::OPNOTSUPP;
+    case WSAEADDRNOTAVAIL:
+        return Errno::ADDRNOTAVAIL;
+    case WSAEACCES:
+        return Errno::ACCESS;
+    case WSAENOBUFS:
+        return Errno::NOBUFS;
+    case WSAEDESTADDRREQ:
+        return Errno::DESTADDRREQ;
+    case WSAENOPROTOOPT:
+        return Errno::NOPROTOOPT;
     case WSAEADDRINUSE:
         return Errno::ADDRINUSE;
     case WSAEINVAL:
@@ -239,28 +233,6 @@ SOCKET GetInterruptSocket() {
     return interrupt_pipe_fd[0];
 }
 
-sockaddr TranslateFromSockAddrIn(SockAddrIn input) {
-    sockaddr_in result;
-
-    switch (static_cast<Domain>(input.family)) {
-    case Domain::INET:
-        result.sin_family = AF_INET;
-        break;
-    default:
-        UNIMPLEMENTED_MSG("Unhandled sockaddr family={}", input.family);
-        result.sin_family = AF_INET;
-        break;
-    }
-
-    result.sin_port = htons(input.portno);
-
-    result.sin_addr.s_addr = input.ip[0] | input.ip[1] << 8 | input.ip[2] << 16 | input.ip[3] << 24;
-
-    sockaddr addr;
-    std::memcpy(&addr, &result, sizeof(addr));
-    return addr;
-}
-
 int WSAPoll(WSAPOLLFD* fds, ULONG nfds, int timeout) {
     return poll(fds, static_cast<nfds_t>(nfds), timeout);
 }
@@ -295,6 +267,33 @@ Errno TranslateNativeError(int e, CallType call_type = CallType::Other) {
         return Errno::SUCCESS;
     case EBADF:
         return Errno::BADF;
+    case ENOTSOCK:
+        return Errno::BADF;
+    case EAFNOSUPPORT:
+        return Errno::AFNOSUPPORT;
+    case EPROTONOSUPPORT:
+        return Errno::PROTONOSUPPORT;
+    case EPROTOTYPE:
+        return Errno::PROTOTYPE;
+#ifdef ESOCKTNOSUPPORT
+    case ESOCKTNOSUPPORT:
+        return Errno::SOCKTNOSUPPORT;
+#endif
+    case EOPNOTSUPP:
+        return Errno::OPNOTSUPP;
+    case EADDRNOTAVAIL:
+        return Errno::ADDRNOTAVAIL;
+    case EACCES:
+    case EPERM:
+        return Errno::ACCESS;
+    case ENOMEM:
+        return Errno::NOMEM;
+    case ENOBUFS:
+        return Errno::NOBUFS;
+    case EDESTADDRREQ:
+        return Errno::DESTADDRREQ;
+    case ENOPROTOOPT:
+        return Errno::NOPROTOOPT;
     case EADDRINUSE:
         return Errno::ADDRINUSE;
     case EINVAL:
@@ -392,27 +391,16 @@ GetAddrInfoError TranslateGetAddrInfoErrorFromNative(int gai_err) {
     }
 }
 
-Domain TranslateDomainFromNative(int domain) {
-    switch (domain) {
-    case 0:
-        return Domain::Unspecified;
-    case AF_INET:
-        return Domain::INET;
-    default:
-        UNIMPLEMENTED_MSG("Unhandled domain={}", domain);
-        return Domain::INET;
-    }
-}
-
 int TranslateDomainToNative(Domain domain) {
     switch (domain) {
     case Domain::Unspecified:
         return 0;
     case Domain::INET:
         return AF_INET;
+    case Domain::INET6:
+        return AF_INET6;
     default:
-        UNIMPLEMENTED_MSG("Unimplemented domain={}", domain);
-        return 0;
+        return -1;
     }
 }
 
@@ -439,8 +427,7 @@ int TranslateTypeToNative(Type type) {
     case Type::RAW: return SOCK_RAW;
     case Type::SEQPACKET: return SOCK_SEQPACKET;
     default:
-        UNIMPLEMENTED_MSG("Unimplemented type={}", type);
-        return 0;
+        return -1;
     }
 }
 
@@ -624,11 +611,17 @@ int TranslateTypeToNative(Type type) {
     NETWORK_PROTOCOL_TRANSLATE_ELEM(SCTP)
 #else
 #define NETWORK_PROTOCOL_TRANSLATE_LIST \
+    NETWORK_PROTOCOL_TRANSLATE_ELEM(ICMP) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(TCP) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(UDP) \
+    NETWORK_PROTOCOL_TRANSLATE_ELEM(IPV6) \
+    NETWORK_PROTOCOL_TRANSLATE_ELEM(ICMPV6) \
     NETWORK_PROTOCOL_TRANSLATE_ELEM(SCTP)
 #endif
 [[nodiscard]] Protocol TranslateProtocolFromNative(u32 protocol) {
+    if (protocol == 0) {
+        return Protocol::IP;
+    }
     switch (protocol) {
 #define NETWORK_PROTOCOL_TRANSLATE_ELEM(x) case IPPROTO_##x: return Protocol::x;
     NETWORK_PROTOCOL_TRANSLATE_LIST
@@ -638,23 +631,107 @@ int TranslateTypeToNative(Type type) {
         return Protocol::IP;
     }
 }
-[[nodiscard]] u32 TranslateProtocolToNative(Protocol protocol) {
+[[nodiscard]] int TranslateProtocolToNative(Protocol protocol) {
+    if (protocol == Protocol::IP || protocol == Protocol::Unspecified) {
+        return 0;
+    }
     switch (protocol) {
 #define NETWORK_PROTOCOL_TRANSLATE_ELEM(x) case Protocol::x: return IPPROTO_##x;
     NETWORK_PROTOCOL_TRANSLATE_LIST
 #undef NETWORK_PROTOCOL_TRANSLATE_ELEM
     default:
-        UNIMPLEMENTED_MSG("Unimplemented protocol={}", protocol);
-        return 0;
+        return -1;
     }
 }
 #undef NETWORK_PROTOCOL_TRANSLATE_LIST
 
-SockAddrIn TranslateToSockAddrIn(sockaddr_in input, size_t input_len) {
+struct NativeAddress {
+    sockaddr_storage storage{};
+    socklen_t length{};
+
+    const sockaddr* Data() const {
+        return reinterpret_cast<const sockaddr*>(&storage);
+    }
+};
+
+// Never truncate an IPv6 endpoint to sockaddr_in or substitute an IPv4 family for an
+// unsupported address. Use the actual native size for every call on Windows and POSIX.
+std::optional<NativeAddress> TranslateFromSockAddrIn(const SockAddrIn& input,
+                                                    Domain disconnect_domain = Domain::Unspecified) {
+    NativeAddress result{};
+    if (input.family == Domain::INET) {
+        sockaddr_in addr{};
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)
+        addr.sin_len = sizeof(addr);
+#endif
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(input.portno);
+        static_assert(sizeof(addr.sin_addr) == sizeof(input.ip));
+        std::memcpy(&addr.sin_addr, input.ip.data(), input.ip.size());
+        result.length = sizeof(addr);
+        std::memcpy(&result.storage, &addr, sizeof(addr));
+    } else if (input.family == Domain::INET6) {
+        sockaddr_in6 addr{};
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)
+        addr.sin6_len = sizeof(addr);
+#endif
+        addr.sin6_family = AF_INET6;
+        addr.sin6_port = htons(input.portno);
+        addr.sin6_flowinfo = htonl(input.flowinfo);
+        addr.sin6_scope_id = input.scope_id;
+        static_assert(sizeof(addr.sin6_addr) == sizeof(input.ipv6));
+        std::memcpy(&addr.sin6_addr, input.ipv6.data(), input.ipv6.size());
+        result.length = sizeof(addr);
+        std::memcpy(&result.storage, &addr, sizeof(addr));
+    } else if (input.family == Domain::Unspecified &&
+               disconnect_domain != Domain::Unspecified) {
+        // AF_UNSPEC disconnects a datagram socket without closing it. Winsock expects
+        // sufficient address storage for the original socket's family.
+        if (disconnect_domain == Domain::INET6) {
+            sockaddr_in6 addr{};
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)
+            addr.sin6_len = sizeof(addr);
+#endif
+            addr.sin6_family = AF_UNSPEC;
+            result.length = sizeof(addr);
+            std::memcpy(&result.storage, &addr, sizeof(addr));
+        } else {
+            sockaddr_in addr{};
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)
+            addr.sin_len = sizeof(addr);
+#endif
+            addr.sin_family = AF_UNSPEC;
+            result.length = sizeof(addr);
+            std::memcpy(&result.storage, &addr, sizeof(addr));
+        }
+    } else {
+        return std::nullopt;
+    }
+    return result;
+}
+
+std::optional<SockAddrIn> TranslateToSockAddrIn(const sockaddr* input, size_t input_len) {
+    if (!input || input_len < offsetof(sockaddr, sa_data)) {
+        return std::nullopt;
+    }
     SockAddrIn result{};
-    result.family = TranslateDomainFromNative(input.sin_family);
-    result.portno = ntohs(input.sin_port);
-    result.ip = TranslateIPv4(input.sin_addr);
+    if (input->sa_family == AF_INET && input_len >= sizeof(sockaddr_in)) {
+        sockaddr_in addr{};
+        std::memcpy(&addr, input, sizeof(addr));
+        result.family = Domain::INET;
+        result.portno = ntohs(addr.sin_port);
+        std::memcpy(result.ip.data(), &addr.sin_addr, result.ip.size());
+    } else if (input->sa_family == AF_INET6 && input_len >= sizeof(sockaddr_in6)) {
+        sockaddr_in6 addr{};
+        std::memcpy(&addr, input, sizeof(addr));
+        result.family = Domain::INET6;
+        result.portno = ntohs(addr.sin6_port);
+        result.flowinfo = ntohl(addr.sin6_flowinfo);
+        result.scope_id = addr.sin6_scope_id;
+        std::memcpy(result.ipv6.data(), &addr.sin6_addr, result.ipv6.size());
+    } else {
+        return std::nullopt;
+    }
     return result;
 }
 
@@ -825,6 +902,21 @@ std::string IPv4AddressToRedactedString(IPv4Address ip_addr) {
     return fmt::format("{}.{}.x.x", ip_addr[0], ip_addr[1]);
 }
 
+std::string IPv6AddressToString(IPv6Address ip_addr) {
+    std::array<char, INET6_ADDRSTRLEN> buf{};
+    const auto* result = inet_ntop(AF_INET6, ip_addr.data(), buf.data(), buf.size());
+    return result ? std::string(result) : std::string{};
+}
+
+bool TryParseIPv6Literal(const std::string& host, IPv6Address& out) {
+    IPv6Address parsed{};
+    if (inet_pton(AF_INET6, host.c_str(), parsed.data()) != 1) {
+        return false;
+    }
+    out = parsed;
+    return true;
+}
+
 // [Online] A game can receive a peer's address as a literal IP string (e.g. baked into a
 // matchmaking ticket) and hand it straight to getaddrinfo -- there is nothing to actually
 // resolve. Falling through to a real lookup on an already-numeric host is exactly the bug
@@ -847,33 +939,80 @@ u32 IPv4AddressToInteger(IPv4Address ip_addr) {
 }
 
 Common::Expected<std::vector<AddrInfo>, GetAddrInfoError> GetAddressInfo(
-    const std::string& host, const std::optional<std::string>& service) {
+    const std::string& host, const std::optional<std::string>& service, Domain family,
+    Type type, Protocol protocol, u32 flags) {
     addrinfo hints{};
-    hints.ai_family = AF_INET; // Switch only supports IPv4.
-    addrinfo* addrinfo;
-    s32 gai_err = getaddrinfo(host.c_str(), service.has_value() ? service->c_str() : nullptr,
-                              &hints, &addrinfo);
+    hints.ai_family = TranslateDomainToNative(family);
+    hints.ai_socktype = TranslateTypeToNative(type);
+    hints.ai_protocol = TranslateProtocolToNative(protocol);
+    if (hints.ai_family < 0) {
+        return Common::Unexpected(GetAddrInfoError::FAMILY);
+    }
+    if (hints.ai_socktype < 0) {
+        return Common::Unexpected(GetAddrInfoError::SOCKTYPE);
+    }
+    if (hints.ai_protocol < 0) {
+        return Common::Unexpected(GetAddrInfoError::PROTOCOL);
+    }
+
+    // Winsock rejects numeric IPv4 with AI_NUMERICHOST | AI_V4MAPPED even though it
+    // resolves the same literal with AI_V4MAPPED alone. Normalize just that literal
+    // before calling the system resolver. This does not perform any hostname lookup.
+    std::string query_host = host;
+    IPv4Address ipv4{};
+    if (family == Domain::INET6 && (flags & ADDRINFO_V4MAPPED) != 0 &&
+        TryParseIPv4Literal(host, ipv4)) {
+        query_host = "::ffff:" + host;
+    }
+    const auto add_flag = [&flags, &hints](u32 portable, int native) {
+        if ((flags & portable) != 0) {
+            hints.ai_flags |= native;
+            flags &= ~portable;
+        }
+    };
+    add_flag(ADDRINFO_PASSIVE, AI_PASSIVE);
+    add_flag(ADDRINFO_CANONNAME, AI_CANONNAME);
+    add_flag(ADDRINFO_NUMERICHOST, AI_NUMERICHOST);
+#ifdef AI_NUMERICSERV
+    add_flag(ADDRINFO_NUMERICSERV, AI_NUMERICSERV);
+#endif
+#ifdef AI_V4MAPPED
+    add_flag(ADDRINFO_V4MAPPED, AI_V4MAPPED);
+#endif
+#ifdef AI_ALL
+    add_flag(ADDRINFO_ALL, AI_ALL);
+#endif
+#ifdef AI_ADDRCONFIG
+    add_flag(ADDRINFO_ADDRCONFIG, AI_ADDRCONFIG);
+#endif
+    if (flags != 0) {
+        return Common::Unexpected(GetAddrInfoError::BADFLAGS);
+    }
+
+    addrinfo* addresses = nullptr;
+    const int gai_err = getaddrinfo(query_host.empty() ? nullptr : query_host.c_str(),
+                                    service && !service->empty() ? service->c_str() : nullptr,
+                                    &hints, &addresses);
     if (gai_err != 0) {
         return Common::Unexpected(TranslateGetAddrInfoErrorFromNative(gai_err));
     }
+    const std::unique_ptr<addrinfo, decltype(&freeaddrinfo)> owned{addresses, freeaddrinfo};
     std::vector<AddrInfo> ret;
-    for (auto* current = addrinfo; current; current = current->ai_next) {
-        // We should only get AF_INET results due to the hints value.
-        ASSERT_OR_EXECUTE(addrinfo->ai_family == AF_INET &&
-                              addrinfo->ai_addrlen == sizeof(sockaddr_in),
-                          continue;);
+    for (const auto* current = addresses; current; current = current->ai_next) {
+        auto endpoint = TranslateToSockAddrIn(current->ai_addr, current->ai_addrlen);
+        if (!endpoint) {
+            continue;
+        }
 
         AddrInfo& out = ret.emplace_back();
-        out.family = TranslateDomainFromNative(current->ai_family);
+        out.family = endpoint->family;
         out.socket_type = TranslateTypeFromNative(current->ai_socktype);
         out.protocol = TranslateProtocolFromNative(current->ai_protocol);
-        out.addr = TranslateToSockAddrIn(*reinterpret_cast<sockaddr_in*>(current->ai_addr),
-                                         current->ai_addrlen);
+        out.addr = *endpoint;
         if (current->ai_canonname != nullptr) {
             out.canon_name = current->ai_canonname;
         }
     }
-    freeaddrinfo(addrinfo);
     return ret;
 }
 
@@ -937,6 +1076,9 @@ Socket::~Socket() {
 
 Socket::Socket(Socket&& rhs) noexcept {
     fd = std::exchange(rhs.fd, INVALID_SOCKET);
+    socket_domain = rhs.socket_domain;
+    is_non_blocking = rhs.is_non_blocking;
+    no_delay_cache = rhs.no_delay_cache;
 }
 
 template <typename T>
@@ -992,9 +1134,33 @@ void EnableAggressiveTcpKeepAlive(SOCKET fd) {
 } // Anonymous namespace
 
 Errno Socket::Initialize(Domain domain, Type type, Protocol protocol) {
-    fd = socket(TranslateDomainToNative(domain), TranslateTypeToNative(type), TranslateProtocolToNative(protocol));
+    if (domain != Domain::INET && domain != Domain::INET6) {
+        return Errno::AFNOSUPPORT;
+    }
+    const int native_type = TranslateTypeToNative(type);
+    if (native_type <= 0) {
+        return Errno::SOCKTNOSUPPORT;
+    }
+    const int native_protocol = TranslateProtocolToNative(protocol);
+    if (native_protocol < 0) {
+        return Errno::PROTONOSUPPORT;
+    }
+    if (fd != INVALID_SOCKET) {
+        return Errno::INVAL;
+    }
+    fd = socket(TranslateDomainToNative(domain), native_type, native_protocol);
     if (fd == INVALID_SOCKET) {
         return GetAndLogLastError();
+    }
+    socket_domain = domain;
+    if (domain == Domain::INET6) {
+        // Windows and BSD default to v6-only, Linux commonly does not. Present the same
+        // dual-stack behavior on every host; honor a guest's explicit IPV6_V6ONLY later.
+        const auto error = SetIpv6Only(false);
+        if (error != Errno::SUCCESS) {
+            Close();
+            return error;
+        }
     }
 
     // [Online] Stay ahead of NAT/firewall idle-connection drops regardless of whether the
@@ -1007,7 +1173,7 @@ Errno Socket::Initialize(Domain domain, Type type, Protocol protocol) {
 }
 
 std::pair<SocketBase::AcceptResult, Errno> Socket::Accept() {
-    sockaddr_in addr;
+    sockaddr_storage addr{};
     socklen_t addrlen = sizeof(addr);
 
     const bool wait_for_accept = !is_non_blocking;
@@ -1024,6 +1190,9 @@ std::pair<SocketBase::AcceptResult, Errno> Socket::Accept() {
                 // Interrupt signaled before a client could be accepted, break
                 return {AcceptResult{}, Errno::AGAIN};
             }
+            if (pollres == SOCKET_ERROR) {
+                return {AcceptResult{}, GetAndLogLastError()};
+            }
             if (pollres > 0) {
                 break;
             }
@@ -1036,17 +1205,30 @@ std::pair<SocketBase::AcceptResult, Errno> Socket::Accept() {
         return {AcceptResult{}, GetAndLogLastError()};
     }
 
+    const auto endpoint = TranslateToSockAddrIn(reinterpret_cast<const sockaddr*>(&addr), addrlen);
+    auto accepted = std::make_unique<Socket>(new_socket);
+    if (!endpoint) {
+        return {AcceptResult{}, Errno::AFNOSUPPORT};
+    }
+    accepted->socket_domain = endpoint->family;
     AcceptResult result{
-        .socket = std::make_unique<Socket>(new_socket),
-        .sockaddr_in = TranslateToSockAddrIn(addr, addrlen),
+        .socket = std::move(accepted),
+        .sockaddr_in = *endpoint,
     };
 
     return {std::move(result), Errno::SUCCESS};
 }
 
 Errno Socket::Connect(SockAddrIn addr_in) {
-    const sockaddr host_addr_in = TranslateFromSockAddrIn(addr_in);
-    if (connect(fd, &host_addr_in, sizeof(host_addr_in)) != SOCKET_ERROR) {
+    if (socket_domain != Domain::Unspecified && addr_in.family != Domain::Unspecified &&
+        addr_in.family != socket_domain) {
+        return Errno::AFNOSUPPORT;
+    }
+    const auto host_addr_in = TranslateFromSockAddrIn(addr_in, socket_domain);
+    if (!host_addr_in) {
+        return Errno::AFNOSUPPORT;
+    }
+    if (connect(fd, host_addr_in->Data(), host_addr_in->length) != SOCKET_ERROR) {
         return Errno::SUCCESS;
     }
 
@@ -1093,28 +1275,38 @@ Errno Socket::Connect(SockAddrIn addr_in) {
 }
 
 std::pair<SockAddrIn, Errno> Socket::GetPeerName() {
-    sockaddr_in addr;
+    sockaddr_storage addr{};
     socklen_t addrlen = sizeof(addr);
     if (getpeername(fd, reinterpret_cast<sockaddr*>(&addr), &addrlen) == SOCKET_ERROR) {
         return {SockAddrIn{}, GetAndLogLastError()};
     }
 
-    return {TranslateToSockAddrIn(addr, addrlen), Errno::SUCCESS};
+    const auto endpoint = TranslateToSockAddrIn(reinterpret_cast<const sockaddr*>(&addr), addrlen);
+    return endpoint ? std::pair{*endpoint, Errno::SUCCESS}
+                    : std::pair{SockAddrIn{}, Errno::AFNOSUPPORT};
 }
 
 std::pair<SockAddrIn, Errno> Socket::GetSockName() {
-    sockaddr_in addr;
+    sockaddr_storage addr{};
     socklen_t addrlen = sizeof(addr);
     if (getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &addrlen) == SOCKET_ERROR) {
         return {SockAddrIn{}, GetAndLogLastError()};
     }
 
-    return {TranslateToSockAddrIn(addr, addrlen), Errno::SUCCESS};
+    const auto endpoint = TranslateToSockAddrIn(reinterpret_cast<const sockaddr*>(&addr), addrlen);
+    return endpoint ? std::pair{*endpoint, Errno::SUCCESS}
+                    : std::pair{SockAddrIn{}, Errno::AFNOSUPPORT};
 }
 
 Errno Socket::Bind(SockAddrIn addr) {
-    const sockaddr addr_in = TranslateFromSockAddrIn(addr);
-    if (bind(fd, &addr_in, sizeof(addr_in)) != SOCKET_ERROR) {
+    if (socket_domain != Domain::Unspecified && addr.family != socket_domain) {
+        return Errno::AFNOSUPPORT;
+    }
+    const auto addr_in = TranslateFromSockAddrIn(addr);
+    if (!addr_in) {
+        return Errno::AFNOSUPPORT;
+    }
+    if (bind(fd, addr_in->Data(), addr_in->length) != SOCKET_ERROR) {
         return Errno::SUCCESS;
     }
 
@@ -1195,7 +1387,7 @@ std::pair<s32, Errno> Socket::RecvFrom(int flags, std::span<u8> message, SockAdd
     const int native_flags = (flags & FLAG_MSG_PEEK) != 0 ? MSG_PEEK : 0;
     ASSERT(message.size() < static_cast<size_t>((std::numeric_limits<int>::max)()));
 
-    sockaddr_in addr_in{};
+    sockaddr_storage addr_in{};
     socklen_t addrlen = sizeof(addr_in);
     socklen_t* const p_addrlen = addr ? &addrlen : nullptr;
     sockaddr* const p_addr_in = addr ? reinterpret_cast<sockaddr*>(&addr_in) : nullptr;
@@ -1204,7 +1396,14 @@ std::pair<s32, Errno> Socket::RecvFrom(int flags, std::span<u8> message, SockAdd
                                  static_cast<int>(message.size()), native_flags, p_addr_in, p_addrlen);
     if (result != SOCKET_ERROR) {
         if (addr) {
-            *addr = TranslateToSockAddrIn(addr_in, addrlen);
+            // Some hosts return no sender when a blocked UDP receive is shut down.
+            if (addrlen == 0 && result == 0) {
+                *addr = {};
+            } else if (const auto endpoint = TranslateToSockAddrIn(p_addr_in, addrlen)) {
+                *addr = *endpoint;
+            } else {
+                return {-1, Errno::AFNOSUPPORT};
+            }
         }
         return {static_cast<s32>(result), Errno::SUCCESS};
     }
@@ -1240,12 +1439,19 @@ std::pair<s32, Errno> Socket::SendTo(u32 flags, std::span<const u8> message,
     ASSERT(flags == 0);
 
     const sockaddr* to = nullptr;
-    const int to_len = addr ? sizeof(sockaddr) : 0;
-    sockaddr host_addr_in;
+    socklen_t to_len = 0;
+    std::optional<NativeAddress> host_addr_in;
 
     if (addr) {
+        if (socket_domain != Domain::Unspecified && addr->family != socket_domain) {
+            return {-1, Errno::AFNOSUPPORT};
+        }
         host_addr_in = TranslateFromSockAddrIn(*addr);
-        to = &host_addr_in;
+        if (!host_addr_in) {
+            return {-1, Errno::AFNOSUPPORT};
+        }
+        to = host_addr_in->Data();
+        to_len = host_addr_in->length;
     }
 
     const auto result = sendto(fd, reinterpret_cast<const char*>(message.data()),
@@ -1399,6 +1605,54 @@ std::pair<u32, Errno> Socket::GetIpTtl() {
         return {0, GetAndLogLastError()};
     }
     return {0, Errno::INVAL};
+}
+
+namespace {
+Errno SetIpv6Option(SOCKET fd, int option, int value) {
+    if (setsockopt(fd, IPPROTO_IPV6, option, reinterpret_cast<const char*>(&value),
+                   sizeof(value)) == SOCKET_ERROR) {
+        return GetAndLogLastError();
+    }
+    return Errno::SUCCESS;
+}
+
+std::pair<int, Errno> GetIpv6Option(SOCKET fd, int option) {
+    int value = 0;
+    socklen_t length = sizeof(value);
+    if (getsockopt(fd, IPPROTO_IPV6, option, reinterpret_cast<char*>(&value), &length) ==
+        SOCKET_ERROR) {
+        return {0, GetAndLogLastError()};
+    }
+    // Winsock's IPV6_V6ONLY getter writes a one-byte boolean, even when the caller
+    // provided an int-sized buffer. The remaining bytes were zero initialized above.
+    if (length == 1 && option == IPV6_V6ONLY) {
+        return {*reinterpret_cast<const unsigned char*>(&value), Errno::SUCCESS};
+    }
+    if (length != sizeof(value)) {
+        return {0, Errno::INVAL};
+    }
+    return {value, Errno::SUCCESS};
+}
+} // namespace
+
+Errno Socket::SetIpv6Only(bool enable) {
+    return SetIpv6Option(fd, IPV6_V6ONLY, enable ? 1 : 0);
+}
+
+std::pair<bool, Errno> Socket::GetIpv6Only() {
+    const auto [value, error] = GetIpv6Option(fd, IPV6_V6ONLY);
+    return {value != 0, error};
+}
+
+Errno Socket::SetIpv6UnicastHops(s32 hops) {
+    if (hops < -1 || hops > 255) {
+        return Errno::INVAL;
+    }
+    return SetIpv6Option(fd, IPV6_UNICAST_HOPS, hops);
+}
+
+std::pair<s32, Errno> Socket::GetIpv6UnicastHops() {
+    return GetIpv6Option(fd, IPV6_UNICAST_HOPS);
 }
 
 Errno Socket::SetNoDelay(bool enable) {

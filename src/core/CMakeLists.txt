@@ -1324,6 +1324,24 @@ if(WIN32)
     target_link_libraries(pia_socket_compat_tests PRIVATE ws2_32)
 endif()
 
+# Wire-level BSD sockaddr and DNS ABI tests do not depend on the emulator runtime.
+foreach(socket_test IN ITEMS bsd_address dns_wire)
+    add_executable(${socket_test}_tests EXCLUDE_FROM_ALL
+        ${PROJECT_SOURCE_DIR}/tools/tests/${socket_test}_test.cpp)
+    set_target_properties(${socket_test}_tests PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+    target_include_directories(${socket_test}_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+endforeach()
+
+# Run the host socket abstraction against real loopback UDP/TCP endpoints.
+# Keep the test out of the packaged build/bin directory.
+add_executable(native_socket_tests EXCLUDE_FROM_ALL
+    ${PROJECT_SOURCE_DIR}/tools/tests/native_socket_test.cpp)
+set_target_properties(native_socket_tests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+target_include_directories(native_socket_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(native_socket_tests PRIVATE core common Threads::Threads ${PLATFORM_LIBRARIES})
+
 # TODO
 
 # elseif (APPLE)

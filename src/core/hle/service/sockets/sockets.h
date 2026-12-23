@@ -21,23 +21,34 @@ namespace Service::Sockets {
 
 enum class Errno : u32 {
     SUCCESS = 0,
+    IO = 5,
     BADF = 9,
     AGAIN = 11,
     NOMEM = 12,
+    ACCESS = 13,
     INVAL = 22,
     MFILE = 24,
     PIPE = 32,
+    DESTADDRREQ = 89,
     MSGSIZE = 90,
+    PROTOTYPE = 91,
+    NOPROTOOPT = 92,
+    PROTONOSUPPORT = 93,
+    SOCKTNOSUPPORT = 94,
     OPNOTSUPP = 95,
     AFNOSUPPORT = 97,
     ADDRINUSE = 98,
+    ADDRNOTAVAIL = 99,
+    NETDOWN = 100,
+    NETUNREACH = 101,
     CONNABORTED = 103,
     CONNRESET = 104,
+    NOBUFS = 105,
     ISCONN = 106,
     NOTCONN = 107,
     TIMEDOUT = 110,
     CONNREFUSED = 111,
-    DESTADDRREQ = 89,
+    HOSTUNREACH = 113,
     ALREADY = 114,
     INPROGRESS = 115,
 };
@@ -64,6 +75,7 @@ enum class GetAddrInfoError : s32 {
 enum class Domain : u32 {
     Unspecified = 0,
     INET = 2,
+    INET6 = 28,
 };
 
 enum class Type : u32 {
@@ -225,15 +237,6 @@ enum class FcntlCmd : s32 {
     GETFL = 3,
     SETFL = 4,
 };
-
-struct SockAddrIn {
-    u8 len;
-    u8 family;
-    u16 portno;
-    std::array<u8, 4> ip;
-    std::array<u8, 248> zeroes;
-};
-static_assert(sizeof(SockAddrIn) == 0x100);
 
 enum class PollEvents : u16 {
     // Using Pascal case because IN is a macro on Windows.

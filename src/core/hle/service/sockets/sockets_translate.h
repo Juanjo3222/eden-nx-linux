@@ -47,12 +47,6 @@ Network::PollEvents Translate(PollEvents flags);
 /// Translate abstract poll event flags to guest poll event flags
 PollEvents Translate(Network::PollEvents flags);
 
-/// Translate guest socket address structure to abstract socket address structure
-Network::SockAddrIn Translate(SockAddrIn value);
-
-/// Translate abstract socket address structure to guest socket address structure
-SockAddrIn Translate(Network::SockAddrIn value);
-
 /// Translate guest shutdown mode to abstract shutdown mode
 Network::ShutdownHow Translate(ShutdownHow how);
 

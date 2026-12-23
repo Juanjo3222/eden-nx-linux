@@ -31,8 +31,11 @@ ProxySocket::~ProxySocket() {
 }
 
 void ProxySocket::HandleProxyPacket(const ProxyPacket& packet) {
-    if (protocol != packet.protocol || local_endpoint.portno != packet.remote_endpoint.portno ||
-        closed) {
+    // The room protocol serializes exactly four address bytes. Do not reinterpret a
+    // future or malformed address family as IPv4 on either side of the packet.
+    if (packet.local_endpoint.family != Domain::INET ||
+        packet.remote_endpoint.family != Domain::INET || protocol != packet.protocol ||
+        local_endpoint.portno != packet.remote_endpoint.portno || closed) {
         return;
     }
 
@@ -55,6 +58,9 @@ Errno ProxySocket::SetSockOpt(SOCKET fd_, int option, T value) {
 }
 
 Errno ProxySocket::Initialize(Domain domain, Type type, Protocol socket_protocol) {
+    if (domain != Domain::INET) {
+        return Errno::AFNOSUPPORT;
+    }
     protocol = socket_protocol;
     SetSockOpt(fd, SO_TYPE, type);
 
@@ -63,25 +69,29 @@ Errno ProxySocket::Initialize(Domain domain, Type type, Protocol socket_protocol
 
 std::pair<ProxySocket::AcceptResult, Errno> ProxySocket::Accept() {
     LOG_WARNING(Network, "(STUBBED) called");
-    return {AcceptResult{}, Errno::SUCCESS};
+    return {AcceptResult{}, Errno::OPNOTSUPP};
 }
 
 Errno ProxySocket::Connect(SockAddrIn addr_in) {
+    if (addr_in.family != Domain::INET) {
+        return Errno::AFNOSUPPORT;
+    }
     LOG_WARNING(Network, "(STUBBED) called");
     return Errno::SUCCESS;
 }
 
 std::pair<SockAddrIn, Errno> ProxySocket::GetPeerName() {
-    LOG_WARNING(Network, "(STUBBED) called");
-    return {SockAddrIn{}, Errno::SUCCESS};
+    return {SockAddrIn{}, Errno::NOTCONN};
 }
 
 std::pair<SockAddrIn, Errno> ProxySocket::GetSockName() {
-    LOG_WARNING(Network, "(STUBBED) called");
-    return {SockAddrIn{}, Errno::SUCCESS};
+    return {is_bound ? local_endpoint : SockAddrIn{Domain::INET, {}, 0}, Errno::SUCCESS};
 }
 
 Errno ProxySocket::Bind(SockAddrIn addr) {
+    if (addr.family != Domain::INET) {
+        return Errno::AFNOSUPPORT;
+    }
     if (is_bound) {
         LOG_WARNING(Network, "Rebinding Socket is unimplemented!");
         return Errno::SUCCESS;
@@ -203,6 +213,12 @@ void ProxySocket::SendPacket(ProxyPacket& packet) {
 std::pair<s32, Errno> ProxySocket::SendTo(u32 flags, std::span<const u8> message,
                                           const SockAddrIn* addr) {
     ASSERT(flags == 0);
+    if (!addr) {
+        return {-1, Errno::DESTADDRREQ};
+    }
+    if (addr->family != Domain::INET) {
+        return {-1, Errno::AFNOSUPPORT};
+    }
 
     if (!is_bound) {
         LOG_ERROR(Network, "ProxySocket is not bound!");

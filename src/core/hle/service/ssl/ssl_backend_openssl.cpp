@@ -188,8 +188,9 @@ public:
         }
         if (socket) {
             auto [peer_addr, err] = socket->GetPeerName();
-            if (err == Network::Errno::SUCCESS) {
-                std::string ip_str = Network::IPv4AddressToString(peer_addr.ip);
+            if (const auto ip = Network::IPv4FromAddress(peer_addr);
+                err == Network::Errno::SUCCESS && ip) {
+                std::string ip_str = Network::IPv4AddressToString(*ip);
                 // Some titles pass the redirected IP itself instead of leaving this empty.
                 if (effective_host.empty() || effective_host == ip_str) {
                     std::string last_host = Service::Sockets::GetLastHostForIp(ip_str);
@@ -231,8 +232,9 @@ public:
         // If SNI host is not set, try recovering host from peer IP
         if (socket && !SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name)) {
             auto [peer_addr, err] = socket->GetPeerName();
-            if (err == Network::Errno::SUCCESS) {
-                std::string ip_str = Network::IPv4AddressToString(peer_addr.ip);
+            if (const auto ip = Network::IPv4FromAddress(peer_addr);
+                err == Network::Errno::SUCCESS && ip) {
+                std::string ip_str = Network::IPv4AddressToString(*ip);
                 std::string last_host = Service::Sockets::GetLastHostForIp(ip_str);
                 if (!last_host.empty()) {
                     auto pos = last_host.find('%');

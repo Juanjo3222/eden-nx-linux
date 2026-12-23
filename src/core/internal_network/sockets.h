@@ -118,6 +118,20 @@ public:
     virtual Errno SetIpTtl(u32 ttl) = 0;
     virtual std::pair<u32, Errno> GetIpTtl() = 0;
 
+    // Native IPv6 options. Backends without IPv6 (LDN, eventfd) explicitly reject them.
+    virtual Errno SetIpv6Only(bool) {
+        return Errno::OPNOTSUPP;
+    }
+    virtual std::pair<bool, Errno> GetIpv6Only() {
+        return {false, Errno::OPNOTSUPP};
+    }
+    virtual Errno SetIpv6UnicastHops(s32) {
+        return Errno::OPNOTSUPP;
+    }
+    virtual std::pair<s32, Errno> GetIpv6UnicastHops() {
+        return {0, Errno::OPNOTSUPP};
+    }
+
     // [Online] IPPROTO_TCP-level option, not SOL_SOCKET -- the generic SetSockOpt/GetSockOpt
     // helpers below hardcode SOL_SOCKET and can't reach it. A portable networking stack
     // (Splatoon 3's gRPC/NintendoSDK_NPLN stack does this) commonly disables Nagle's algorithm
@@ -208,6 +222,10 @@ public:
 
     Errno SetIpTtl(u32 ttl) override;
     std::pair<u32, Errno> GetIpTtl() override;
+    Errno SetIpv6Only(bool enable) override;
+    std::pair<bool, Errno> GetIpv6Only() override;
+    Errno SetIpv6UnicastHops(s32 hops) override;
+    std::pair<s32, Errno> GetIpv6UnicastHops() override;
     Errno SetNoDelay(bool enable) override;
     std::pair<bool, Errno> GetNoDelay() override;
 
@@ -224,6 +242,7 @@ public:
     void HandleProxyPacket(const ProxyPacket& packet) override;
 
 private:
+    Domain socket_domain = Domain::Unspecified;
     bool is_non_blocking = false;
     // [Online] What SetNoDelay was last actually told, independent of whether a later
     // GetNoDelay's own getsockopt() call can be trusted -- see the definition comment on
